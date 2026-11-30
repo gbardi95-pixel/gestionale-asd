@@ -1073,7 +1073,7 @@ def pagina_soci():
                    t.ruolo as Ruolo,
                    a.telefono as Telefono,
                    CASE WHEN t.gioca = 1 THEN 'Sì' ELSE 'No' END as Gioca,
-                   CASE WHEN t.gioca = 1 THEN COALESCE(c.data_scadenza, 'MANCANTE') ELSE '' END as 'Certificato fino al',
+                   COALESCE(c.data_scadenza, CASE WHEN t.gioca = 1 THEN 'MANCANTE' ELSE '' END) as 'Certificato fino al',
                    CASE WHEN t.socio_altra_societa = 1 THEN 'No (socio altrove)' ELSE 'Sì' END as 'Socio',
                    t.stato as Stato,
                    a.codice_fiscale as 'Codice Fiscale',
@@ -1172,14 +1172,14 @@ def pagina_soci():
                 socio_altrove = st.checkbox("Socio di un'altra società: qui ha solo la scheda attività", help="Il numero di tessera inserito è quello della scheda attività. Non è socio di questa società: non paga la quota associativa.")
 
                 st.markdown("---")
-                st.write("**Certificato Medico Agonistico** (solo per chi gioca: lascia vuoto se non disponibile; per chi non gioca viene ignorato)")
+                st.write("**Certificato Medico Agonistico** (obbligatorio per chi gioca, facoltativo per gli altri: lascia vuoto se non disponibile)")
                 cm1, cm2, cm3 = st.columns(3)
                 data_ril = cm1.date_input("Data Rilascio Certificato", value=None, format="DD/MM/YYYY")
                 data_scad = cm2.date_input("Data Scadenza Certificato", value=None, format="DD/MM/YYYY")
                 medico = cm3.text_input("Medico Certificatore / Centro")
 
                 if st.form_submit_button("Salva in Anagrafica"):
-                    if gioca and data_ril and data_scad and data_scad <= data_ril:
+                    if data_ril and data_scad and data_scad <= data_ril:
                         st.error("La data di scadenza del certificato deve essere successiva alla data di rilascio.")
                     elif nome:
                         try:
@@ -1199,7 +1199,7 @@ def pagina_soci():
                                      float(quota), int(gioca), int(socio_altrove)]
                                 )
 
-                                if gioca and data_scad:
+                                if data_scad:
                                     w_conn.execute(
                                         "INSERT INTO certificati_medici (anagrafica_id, tipo, data_rilascio, data_scadenza, medico_certificatore, stato_idoneita) "
                                         "VALUES (?, 'AGONISTICO', ?, ?, ?, 'IDONEO')",
@@ -1474,33 +1474,29 @@ def pagina_soci():
                     e_socio_altrove = st.checkbox("Socio di un'altra società: qui ha solo la scheda attività", value=cur_socio_altrove, help="Il numero di tessera inserito è quello della scheda attività. Non è socio di questa società: non paga la quota associativa.")
 
                     st.markdown("---")
-                    # Il certificato si chiede solo a chi gioca: per gli altri i campi non compaiono e non vengono controllati
-                    e_data_ril = e_data_scad = None
-                    e_medico = ""
-                    if cur_gioca:
-                        st.write("**Certificato Medico Agonistico**")
-                        m_col1, m_col2, m_col3 = st.columns(3)
+                    # Il certificato è obbligatorio solo per chi gioca; se è segnato per altri, si vede e si conserva
+                    st.write("**Certificato Medico Agonistico**")
+                    if not cur_gioca:
+                        st.caption("🩺 Non gioca: il certificato medico non è obbligatorio. Se c'è, puoi segnarlo qui.")
+                    m_col1, m_col2, m_col3 = st.columns(3)
 
-                        # Nessuna data predefinita: un certificato assente resta assente
-                        try:
-                            d_ril = datetime.datetime.strptime(cur_ril, "%Y-%m-%d").date() if cur_ril else None
-                        except Exception:
-                            d_ril = None
+                    # Nessuna data predefinita: un certificato assente resta assente
+                    try:
+                        d_ril = datetime.datetime.strptime(cur_ril, "%Y-%m-%d").date() if cur_ril else None
+                    except Exception:
+                        d_ril = None
 
-                        try:
-                            d_scad = datetime.datetime.strptime(cur_scad, "%Y-%m-%d").date() if cur_scad else None
-                        except Exception:
-                            d_scad = None
+                    try:
+                        d_scad = datetime.datetime.strptime(cur_scad, "%Y-%m-%d").date() if cur_scad else None
+                    except Exception:
+                        d_scad = None
 
-                        e_data_ril = m_col1.date_input("Data Rilascio Certificato", value=d_ril, format="DD/MM/YYYY")
-                        e_data_scad = m_col2.date_input("Data Scadenza Certificato", value=d_scad, format="DD/MM/YYYY")
-                        e_medico = m_col3.text_input("Medico Certificatore", value=cur_medico)
-                    else:
-                        st.caption("🩺 Non gioca: il certificato medico non è richiesto. Se inizia a giocare, spunta «Gioca» e salva: "
-                                   "compariranno i campi del certificato.")
+                    e_data_ril = m_col1.date_input("Data Rilascio Certificato", value=d_ril, format="DD/MM/YYYY")
+                    e_data_scad = m_col2.date_input("Data Scadenza Certificato", value=d_scad, format="DD/MM/YYYY")
+                    e_medico = m_col3.text_input("Medico Certificatore", value=cur_medico)
 
                     if st.form_submit_button("💾 Salva Modifiche Scheda"):
-                        if e_gioca and e_data_ril and e_data_scad and e_data_scad <= e_data_ril:
+                        if e_data_ril and e_data_scad and e_data_scad <= e_data_ril:
                             st.error("La data di scadenza del certificato deve essere successiva alla data di rilascio.")
                             st.stop()
                         # La data di oggi si mette solo a chi diventa INATTIVO adesso: per chi lo era già non si sa quando è uscito
@@ -1543,7 +1539,7 @@ def pagina_soci():
                                          int(e_gioca), int(e_socio_altrove), uscita_salva]
                                     )
 
-                                if e_gioca and e_data_scad:
+                                if e_data_scad:
                                     if has_cert:
                                         w_conn.execute(
                                             # Solo il certificato più recente: quelli precedenti restano come storico
@@ -2580,12 +2576,11 @@ def pagina_tesseramento():
             matricola = st.text_input("Numero tessera o scheda attività", key=k + "mat")
             tipo_doc = st.text_input("Documento d'identità (es. CIE, C.I., PT)", key=k + "tdoc")
             num_doc = st.text_input("Numero del documento", key=k + "ndoc")
-        data_ril = data_scad = None
-        if gioca:
-            st.markdown("**🩺 Certificato medico**")
-            st.caption("Se non è ancora stato consegnato lascia vuoto: comparirà tra i certificati mancanti.")
-            data_ril = st.date_input("Rilasciato il", value=None, format="DD/MM/YYYY", key=k + "ril")
-            data_scad = st.date_input("Scade il", value=None, format="DD/MM/YYYY", key=k + "scad")
+        st.markdown("**🩺 Certificato medico**" + ("" if gioca else " (facoltativo)"))
+        st.caption("Se non è ancora stato consegnato lascia vuoto: comparirà tra i certificati mancanti." if gioca
+                   else "Chi non gioca non ha l'obbligo: se c'è, puoi segnarlo.")
+        data_ril = st.date_input("Rilasciato il", value=None, format="DD/MM/YYYY", key=k + "ril")
+        data_scad = st.date_input("Scade il", value=None, format="DD/MM/YYYY", key=k + "scad")
         riga_quota = pd.DataFrame([{"anagrafica_id": 0, "denominazione": nome, "categoria": squadra, "tipo_tessera": tipo_tessera,
                                     "gioca": int(gioca), "numero_scheda_attivita": None, "socio_altra_societa": int(socio_altrove),
                                     "quota_stagionale": 0}])
@@ -2668,7 +2663,7 @@ def pagina_tesseramento():
                     "INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, tipo_tessera, categoria, ruolo, data_tesseramento, quota_stagionale, "
                     "gioca, socio_altra_societa) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)",
                     [int(aid), matricola.strip() or None, tipo_tessera, squadra, ruolo, str(oggi), int(gioca), int(socio_altrove)])
-                if gioca and data_scad:
+                if data_scad:
                     w_conn.execute(
                         "INSERT INTO certificati_medici (anagrafica_id, tipo, data_rilascio, data_scadenza, medico_certificatore, stato_idoneita) "
                         "VALUES (?, 'AGONISTICO', ?, ?, '', 'IDONEO')", [int(aid), str(data_ril or ""), str(data_scad)])
