@@ -11,7 +11,7 @@ from modules.distinte import data_nascita_da_cf
 # e chi ha solo la scheda attività non è socio: nessuno dei due va nel libro.
 SQL_SOCI = """
     SELECT a.id AS anagrafica_id, a.denominazione, a.codice_fiscale, a.indirizzo, a.cap, a.comune, a.provincia,
-           t.numero_tessera, t.tipo_tessera, t.ruolo, t.data_tesseramento, t.data_uscita, t.stato
+           t.numero_tessera, t.tipo_tessera, t.carica, t.data_tesseramento, t.data_uscita, t.stato
     FROM tesserati_calcio t JOIN anagrafiche a ON a.id = t.anagrafica_id
     WHERE COALESCE(TRIM(t.numero_tessera), '') <> '' AND COALESCE(t.socio_altra_societa, 0) = 0
 """
@@ -57,7 +57,7 @@ def elenco(df_soci, df_versato, inizio, fine):
             "Data di nascita": _it(data_nascita_da_cf(r.codice_fiscale)),
             "Residenza": residenza,
             "Tessera N°": _testo(r.numero_tessera),
-            "Qualifica": _testo(r.tipo_tessera) or _testo(r.ruolo),
+            "Qualifica": _testo(r.carica) or "Socio",
             "Data di ammissione": _it(ammissione) or "da completare",
             "Data di uscita": _it(uscita),
             "Quote versate nell'esercizio (€)": round(versato.get(int(r.anagrafica_id), 0.0), 2),

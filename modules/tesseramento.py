@@ -249,7 +249,7 @@ def applica_piano(conn, piano, opzioni, inattivare_ids=(), categoria_nuovi="PRIM
                 [p["nome_file"], cf, u["email"]]
             ).lastrowid
             conn.execute(
-                "INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, numero_scheda_attivita, categoria, ruolo, data_tesseramento, gioca) VALUES (?, ?, ?, ?, 'Calciatore', ?, 1)",
+                "INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, numero_scheda_attivita, categoria, data_tesseramento, gioca) VALUES (?, ?, ?, ?, ?, 1)",
                 [int(anag_id), u["tessera"], u["scheda"], categoria_nuovi, u["data_emissione"] or datetime.date.today().isoformat()]
             )
             if u["scad_cert"]:

@@ -13,7 +13,7 @@ import warnings
 import pandas as pd
 import streamlit as st
 from contextlib import contextmanager
-from modules import backup, calendario, disciplina, distinte, esercizio, estratti, f24, fattura_xml, lavoro_sportivo, libro_soci, preventivo, quote, rendiconto_pdf, ricevuta_pdf, scadenze, solleciti, sportbit, squadra, tesseramento, utenti
+from modules import backup, calendario, disciplina, distinte, esercizio, estratti, f24, fattura_xml, lavoro_sportivo, libro_soci, preventivo, qualifiche, quote, rendiconto_pdf, ricevuta_pdf, scadenze, solleciti, sportbit, squadra, tesseramento, utenti
 from modules import cap as cap_comuni
 from modules.db import ERRORE_ESERCIZIO_CHIUSO, PIANO_DEI_CONTI_ASD, _turso_credentials, connessione_replica, get_connection, init_db, usa_turso, versione_schema_db
 
@@ -22,7 +22,7 @@ from modules.db import ERRORE_ESERCIZIO_CHIUSO, PIANO_DEI_CONTI_ASD, _turso_cred
 # ---------------------------------------------------------
 # Incrementare a ogni modifica dello schema del DB: forza init_db() (e le migrazioni)
 # anche quando Streamlit Cloud aggiorna il codice senza riavviare il server.
-VERSIONE_SCHEMA_DB = 21
+VERSIONE_SCHEMA_DB = 22
 
 @st.cache_resource(show_spinner="Avvio dell'app…")
 def _setup_database(versione_schema):
@@ -837,6 +837,16 @@ def dashboard_allenatore():
     st.caption(f"Stagione sportiva {etich} (1/7-30/6). Il dettaglio per giocatore è nella pagina «Convocazioni e presenze».")
 
 
+def scegli_qualifica(contenitore, campo, attuale=None, vuoto="—", **opzioni):
+    """Menu di una qualifica (carica, ruolo in campo, ruolo nello staff). Restituisce None se non scelta."""
+    attuale = qualifiche.testo(attuale)
+    valori = [""] + qualifiche.CAMPI[campo]
+    if attuale not in valori:
+        valori.append(attuale)
+    etichetta = {"carica": "Carica nel consiglio direttivo", "ruolo_campo": "Ruolo in campo", "ruolo_staff": "Ruolo nello staff"}[campo]
+    return contenitore.selectbox(etichetta, valori, index=valori.index(attuale), format_func=lambda v: v or vuoto, **opzioni) or None
+
+
 def pagina_dashboard():
     if utenti.limita_squadre(utente_corrente()["ruolo"]):
         dashboard_allenatore()
@@ -850,7 +860,7 @@ def pagina_dashboard():
     # Solo chi gioca (tesserato attivo) ha l'obbligo del certificato: mancante, scaduto o in scadenza entro 30 giorni
     df_cert_alert = leggi_df(
         """
-        SELECT a.denominazione as 'Tesserato', t.categoria as Categoria, t.ruolo as Ruolo,
+        SELECT a.denominazione as 'Tesserato', t.categoria as Categoria, t.carica, t.ruolo_campo, t.ruolo_staff,
                c.tipo as Tipo, c.data_scadenza as 'Scadenza', c.stato_idoneita as Idoneità, a.telefono, a.email
         FROM tesserati_calcio t
         JOIN anagrafiche a ON t.anagrafica_id = a.id
@@ -864,6 +874,9 @@ def pagina_dashboard():
         ORDER BY c.data_scadenza IS NOT NULL, c.data_scadenza ASC, a.denominazione
         """, [in_30_days]
     )
+    df_cert_alert = df_cert_alert.copy()
+    df_cert_alert.insert(2, "Ruoli", [qualifiche.descrizione(*v) for v in zip(
+        df_cert_alert.pop("carica"), df_cert_alert.pop("ruolo_campo"), df_cert_alert.pop("ruolo_staff"))])
 
     num_tesserati = leggi_df(
         "SELECT COUNT(*) as tot FROM tesserati_calcio WHERE stato='ATTIVO'")["tot"].iloc[0]
@@ -1061,20 +1074,23 @@ def pagina_soci():
     schede_soci = ["📋 Elenco Anagrafiche & Filtri", "➕ Inserimento & Importazione", "✏️ Modifica / Elimina Scheda", "📒 Libro soci"]
     scheda = scheda_attiva(schede_soci, "soci_scheda")
 
-    RUOLI_LISTA = ["Presidente", "Vice Presidente", "Consigliere", "Dirigente", "Dirigente Accompagnatore", "Segretario", "Allenatore", "Portiere", "Difensore", "Centrocampista", "Attaccante", "Socio"]
-
     if scheda == schede_soci[0]:
-        e1, e2 = st.columns([1, 2])
+        e1, e3, e2 = st.columns([1, 1, 2])
         filtro_cat = e1.selectbox("Squadra", ["TUTTI"] + CATEGORIE_LISTA, format_func=lambda c: "Tutte" if c == "TUTTI" else ETICHETTE_SQUADRE.get(c, c))
+        filtri_qualifica = {"Tutti": "", "Consiglio direttivo": " AND COALESCE(t.carica, '') <> ''", "Giocatori": " AND t.gioca = 1",
+                            "Staff": " AND COALESCE(t.ruolo_staff, '') <> ''"}
+        filtro_qual = e3.selectbox("Mostra", list(filtri_qualifica), key="soci_mostra")
         cerca_anag = e2.text_input("Cerca per nome o codice fiscale", key="soci_cerca")
         query_anag = """
             SELECT a.denominazione as Nome,
                    t.categoria as Squadra,
-                   t.ruolo as Ruolo,
+                   t.carica as Carica,
+                   t.ruolo_campo as 'Ruolo in campo',
+                   t.ruolo_staff as 'Ruolo staff',
                    a.telefono as Telefono,
                    CASE WHEN t.gioca = 1 THEN 'Sì' ELSE 'No' END as Gioca,
                    COALESCE(c.data_scadenza, CASE WHEN t.gioca = 1 THEN 'MANCANTE' ELSE '' END) as 'Certificato fino al',
-                   CASE WHEN t.socio_altra_societa = 1 THEN 'No (socio altrove)' ELSE 'Sì' END as 'Socio',
+                   CASE WHEN t.socio_altra_societa = 1 THEN 'Tesserato non socio' ELSE 'Sì' END as 'Socio',
                    t.stato as Stato,
                    a.codice_fiscale as 'Codice Fiscale',
                    a.email as Email,
@@ -1097,7 +1113,7 @@ def pagina_soci():
         if filtro_cat != "TUTTI":
             query_anag += " AND t.categoria = ?"
             params.append(filtro_cat)
-        query_anag += " ORDER BY t.categoria, a.denominazione"
+        query_anag += filtri_qualifica[filtro_qual] + " ORDER BY t.categoria, a.denominazione"
 
         df_anag_view = leggi_df(query_anag, params).copy()
         if cerca_anag.strip():
@@ -1109,14 +1125,14 @@ def pagina_soci():
             lambda d: "⛔ mancante" if d == "MANCANTE" else (pd.to_datetime(d, errors="coerce").strftime("%d/%m/%Y") if d else ""))
         df_anag_view["Quota Personalizzata (€)"] = df_anag_view["Quota Personalizzata (€)"].map(lambda q: q if q else None)
         tutte_col = st.toggle("Mostra tutte le colonne (tessera, documento, quota personalizzata…)", key="soci_tutte")
-        colonne_base = ["Nome", "Squadra", "Ruolo", "Telefono", "Gioca", "Certificato fino al", "Socio", "Stato"]
+        colonne_base = ["Nome", "Squadra", "Carica", "Ruolo in campo", "Ruolo staff", "Telefono", "Gioca", "Certificato fino al", "Socio", "Stato"]
         st.dataframe((df_anag_view if tutte_col else df_anag_view[colonne_base]).astype(object).where(lambda d: d.notna(), ""),
                      width="stretch", hide_index=True)
         st.caption(f"{len(df_anag_view)} persone. Per modificare una scheda usa «✏️ Modifica / Elimina Scheda».")
 
         df_gioca = leggi_df(
             """
-            SELECT t.id, a.denominazione as Nome, t.categoria as Categoria, t.ruolo as Ruolo, t.gioca = 1 as Gioca
+            SELECT t.id, a.denominazione as Nome, t.categoria as Categoria, t.carica, t.ruolo_campo, t.ruolo_staff, t.gioca = 1 as Gioca
             FROM tesserati_calcio t JOIN anagrafiche a ON t.anagrafica_id = a.id
             ORDER BY t.categoria, a.denominazione
             """)
@@ -1125,12 +1141,15 @@ def pagina_soci():
             if df_gioca.empty:
                 st.info("Nessun tesserato presente.")
             else:
+                df_gioca = df_gioca.copy()
+                df_gioca.insert(3, "Ruoli", [qualifiche.descrizione(*v) for v in zip(
+                    df_gioca.pop("carica"), df_gioca.pop("ruolo_campo"), df_gioca.pop("ruolo_staff"))])
                 df_gioca["Gioca"] = df_gioca["Gioca"].astype(bool)
                 df_gioca_edit = st.data_editor(
                     df_gioca,
                     hide_index=True,
                     width="stretch",
-                    disabled=["id", "Nome", "Categoria", "Ruolo"],
+                    disabled=["id", "Nome", "Categoria", "Ruoli"],
                     column_config={"id": None, "Gioca": st.column_config.CheckboxColumn("Gioca")},
                     key="editor_gioca"
                 )
@@ -1156,10 +1175,10 @@ def pagina_soci():
                 telefono_n = ct1.text_input("Telefono")
                 email_n = ct2.text_input("Email")
 
-                c4, c5, c6 = st.columns(3)
-                categoria = c4.selectbox("Categoria / Inquadramento", CATEGORIE_LISTA)
-                ruolo = c5.selectbox("Ruolo", RUOLI_LISTA)
-                quota = c6.number_input("Quota personalizzata (€)", min_value=0.0, step=10.0,
+                st.markdown("**🏛️ In società**")
+                q1, q2 = st.columns(2)
+                carica = scegli_qualifica(q1, "carica")
+                quota = q2.number_input("Quota personalizzata (€)", min_value=0.0, step=10.0,
                                         help="Lascia 0 per usare la quota dei Parametri Stagione.")
 
                 c7, c8, c9, c10 = st.columns(4)
@@ -1168,6 +1187,11 @@ def pagina_soci():
                 tipo_doc = c9.text_input("Documento d'identità (es. CIE, C.I., PT)")
                 num_doc = c10.text_input("N° documento d'identità")
 
+                st.markdown("**⚽ Nello sport**")
+                c4, c5, c6 = st.columns(3)
+                categoria = c4.selectbox("Categoria / Inquadramento", CATEGORIE_LISTA)
+                ruolo_campo = scegli_qualifica(c5, "ruolo_campo", vuoto="Da completare")
+                ruolo_staff = scegli_qualifica(c6, "ruolo_staff")
                 gioca = st.checkbox("⚽ Gioca / svolge attività sportiva (certificato medico obbligatorio)", value=True)
                 socio_altrove = st.checkbox("Socio di un'altra società: qui ha solo la scheda attività", help="Il numero di tessera inserito è quello della scheda attività. Non è socio di questa società: non paga la quota associativa.")
 
@@ -1193,9 +1217,9 @@ def pagina_soci():
                                 anag_id = res1.lastrowid
 
                                 w_conn.execute(
-                                    "INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, tipo_tessera, numero_maglia, categoria, ruolo, data_tesseramento, "
-                                    "quota_stagionale, gioca, socio_altra_societa) VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d', 'now'), ?, ?, ?)",
-                                    [int(anag_id), str(matricola).strip(), str(tipo_tess).strip() or None, int(maglia) or None, str(categoria), str(ruolo),
+                                    "INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, tipo_tessera, numero_maglia, categoria, carica, ruolo_campo, ruolo_staff, "
+                                    "data_tesseramento, quota_stagionale, gioca, socio_altra_societa) VALUES (?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d', 'now'), ?, ?, ?)",
+                                    [int(anag_id), str(matricola).strip(), str(tipo_tess).strip() or None, int(maglia) or None, str(categoria), carica, ruolo_campo, ruolo_staff,
                                      float(quota), int(gioca), int(socio_altrove)]
                                 )
 
@@ -1281,7 +1305,9 @@ def pagina_soci():
                 "Codice_Fiscale": "RSSMRA90A01H501U",
                 "Matricola_Tessera_N": "1234567",
                 "Categoria": "STAFF",
-                "Ruolo": "Dirigente",
+                "Carica": "",
+                "Ruolo_In_Campo": "",
+                "Ruolo_Staff": "Dirigente",
                 "Quota_Stagionale": 0.00,
                 "Gioca": "NO",
                 "Data_Rilascio_Certificato": "2026-06-01",
@@ -1328,7 +1354,8 @@ def pagina_soci():
 
                                     cat_imported = str(row.get("Categoria", "STAFF")).strip() if pd.notna(row.get("Categoria")) else "STAFF"
                                     categoria = cat_imported if cat_imported in CATEGORIE_LISTA else "STAFF"
-                                    ruolo = str(row.get("Ruolo", "Dirigente")).strip() if pd.notna(row.get("Ruolo")) else "Dirigente"
+                                    nuove = qualifiche.da_riga(row)  # un valore sconosciuto ferma la riga, con il motivo
+                                    ruolo = qualifiche.testo(row.get("Ruolo")) or None  # colonna unica dei file vecchi: conservata
 
                                     # Gioca: SI/NO dal file; se la colonna manca, lo STAFF non gioca e gli altri sì
                                     gioca_raw = row.get("Gioca")
@@ -1350,9 +1377,10 @@ def pagina_soci():
                                     anag_id = res_a.lastrowid
 
                                     w_conn.execute(
-                                        "INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, categoria, ruolo, data_tesseramento, quota_stagionale, gioca) "
-                                        "VALUES (?, ?, ?, ?, strftime('%Y-%m-%d', 'now'), ?, ?)",
-                                        [int(anag_id), matricola, categoria, ruolo, quota_stag, gioca_imp]
+                                        "INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, categoria, ruolo, carica, ruolo_campo, ruolo_staff, "
+                                        "data_tesseramento, quota_stagionale, gioca) VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d', 'now'), ?, ?)",
+                                        [int(anag_id), matricola, categoria, ruolo, nuove["carica"], nuove["ruolo_campo"], nuove["ruolo_staff"],
+                                         quota_stag, gioca_imp]
                                     )
 
                                     if scad_medica and scad_medica.lower() != "nan":
@@ -1392,7 +1420,7 @@ def pagina_soci():
                 df_a = leggi_df("SELECT denominazione, codice_fiscale, tipo_documento, numero_documento, telefono, email, indirizzo, cap, comune, provincia "
                                 "FROM anagrafiche WHERE id = ?", [selected_anag_id])
                 df_t = leggi_df(
-                    "SELECT numero_tessera, numero_scheda_attivita, tipo_tessera, numero_maglia, categoria, ruolo, quota_stagionale, stato, gioca, socio_altra_societa, "
+                    "SELECT numero_tessera, numero_scheda_attivita, tipo_tessera, numero_maglia, categoria, carica, ruolo_campo, ruolo_staff, quota_stagionale, stato, gioca, socio_altra_societa, "
                     "data_tesseramento, data_uscita "
                     "FROM tesserati_calcio WHERE anagrafica_id = ?", [selected_anag_id])
                 df_c = leggi_df("SELECT data_rilascio, data_scadenza, medico_certificatore FROM certificati_medici WHERE anagrafica_id = ? ORDER BY data_scadenza DESC", [selected_anag_id])
@@ -1415,7 +1443,7 @@ def pagina_soci():
                 cur_maglia = int(first_val(df_t, "numero_maglia", 0) or 0)
                 cur_cat_raw = first_val(df_t, "categoria", "STAFF")
                 cur_cat = cur_cat_raw if cur_cat_raw in CATEGORIE_LISTA else "STAFF"
-                cur_role = first_val(df_t, "ruolo", "Dirigente")
+                cur_carica, cur_campo, cur_staff = (first_val(df_t, c) for c in qualifiche.CAMPI)
                 cur_quota = float(first_val(df_t, "quota_stagionale", 0.0))
                 cur_stato = first_val(df_t, "stato", "ATTIVO")
                 cur_gioca = bool(int(first_val(df_t, "gioca", 1)))
@@ -1436,13 +1464,9 @@ def pagina_soci():
                     e_matricola = e_col3.text_input("Matricola/Tessera N°", value=cur_matricola)
                     e_scheda = st.text_input("N° Scheda Attività (secondo tesseramento, es. dirigente che gioca)", value=cur_scheda)
 
-                    e_col4, e_col5, e_col6 = st.columns(3)
-                    cat_idx = CATEGORIE_LISTA.index(cur_cat) if cur_cat in CATEGORIE_LISTA else 0
-                    e_categoria = e_col4.selectbox("Categoria / Inquadramento", CATEGORIE_LISTA, index=cat_idx)
-
-                    # Un ruolo non in elenco (es. "Calciatore" da importazione) viene mantenuto, non sostituito col primo
-                    ruoli_opzioni = RUOLI_LISTA if cur_role in RUOLI_LISTA else [cur_role] + RUOLI_LISTA
-                    e_ruolo = e_col5.selectbox("Ruolo", ruoli_opzioni, index=ruoli_opzioni.index(cur_role))
+                    st.markdown("**🏛️ In società**")
+                    e_col4, e_col6 = st.columns(2)
+                    e_carica = scegli_qualifica(e_col4, "carica", cur_carica)
                     e_quota = e_col6.number_input("Quota personalizzata (€)", value=float(cur_quota), step=10.0,
                                                   help="Lascia 0 per usare la quota dei Parametri Stagione.")
 
@@ -1470,6 +1494,12 @@ def pagina_soci():
                     e_uscita = s_col2.date_input("Data di uscita (solo se INATTIVO)", value=cur_uscita, format="DD/MM/YYYY",
                                                  help="Per il libro soci. Chi passa ora a INATTIVO senza data riceve la data di oggi; "
                                                       "con stato ATTIVO o IN PRESTITO la data viene tolta.")
+                    st.markdown("**⚽ Nello sport**")
+                    sp1, sp2, sp3 = st.columns(3)
+                    cat_idx = CATEGORIE_LISTA.index(cur_cat) if cur_cat in CATEGORIE_LISTA else 0
+                    e_categoria = sp1.selectbox("Categoria / Inquadramento", CATEGORIE_LISTA, index=cat_idx)
+                    e_campo = scegli_qualifica(sp2, "ruolo_campo", cur_campo, vuoto="Da completare")
+                    e_staff = scegli_qualifica(sp3, "ruolo_staff", cur_staff)
                     e_gioca = st.checkbox("⚽ Gioca / svolge attività sportiva (certificato medico obbligatorio)", value=cur_gioca)
                     e_socio_altrove = st.checkbox("Socio di un'altra società: qui ha solo la scheda attività", value=cur_socio_altrove, help="Il numero di tessera inserito è quello della scheda attività. Non è socio di questa società: non paga la quota associativa.")
 
@@ -1524,18 +1554,21 @@ def pagina_soci():
 
                                 if has_tess:
                                     w_conn.execute(
-                                        "UPDATE tesserati_calcio SET numero_tessera = ?, numero_scheda_attivita = ?, tipo_tessera = ?, numero_maglia = ?, categoria = ?, ruolo = ?, "
+                                        "UPDATE tesserati_calcio SET numero_tessera = ?, numero_scheda_attivita = ?, tipo_tessera = ?, numero_maglia = ?, categoria = ?, "
+                                        "carica = ?, ruolo_campo = ?, ruolo_staff = ?, "
                                         "quota_stagionale = ?, stato = ?, gioca = ?, socio_altra_societa = ?, data_tesseramento = ?, data_uscita = ? WHERE anagrafica_id = ?",
                                         [str(e_matricola).strip(), str(e_scheda).strip(), str(e_tipo_tess).strip() or None, int(e_maglia) or None, str(e_categoria),
-                                         str(e_ruolo), float(e_quota), str(e_stato), int(e_gioca), int(e_socio_altrove),
+                                         e_carica, e_campo, e_staff, float(e_quota), str(e_stato), int(e_gioca), int(e_socio_altrove),
                                          e_ammissione.isoformat() if e_ammissione else None, uscita_salva, int(selected_anag_id)]
                                     )
                                 else:
                                     w_conn.execute(
-                                        "INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, numero_scheda_attivita, tipo_tessera, numero_maglia, categoria, ruolo, "
-                                        "data_tesseramento, quota_stagionale, stato, gioca, socio_altra_societa, data_uscita) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                                        "INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, numero_scheda_attivita, tipo_tessera, numero_maglia, categoria, "
+                                        "carica, ruolo_campo, ruolo_staff, data_tesseramento, quota_stagionale, stato, gioca, socio_altra_societa, data_uscita) "
+                                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                                         [int(selected_anag_id), str(e_matricola).strip(), str(e_scheda).strip(), str(e_tipo_tess).strip() or None, int(e_maglia) or None,
-                                         str(e_categoria), str(e_ruolo), (e_ammissione or datetime.date.today()).isoformat(), float(e_quota), str(e_stato),
+                                         str(e_categoria), e_carica, e_campo, e_staff, (e_ammissione or datetime.date.today()).isoformat(),
+                                         float(e_quota), str(e_stato),
                                          int(e_gioca), int(e_socio_altrove), uscita_salva]
                                     )
 
@@ -1940,7 +1973,7 @@ def pagina_distinte():
         df_pers = leggi_df(
             """
             SELECT a.id, a.denominazione, a.codice_fiscale, a.tipo_documento, a.numero_documento, t.categoria,
-                   t.numero_tessera, t.numero_scheda_attivita, t.tipo_tessera, t.numero_maglia, t.gioca, t.socio_altra_societa,
+                   t.numero_tessera, t.numero_scheda_attivita, t.tipo_tessera, t.numero_maglia, t.gioca, t.socio_altra_societa, t.carica, t.ruolo_staff,
                    c.data_scadenza, c.stato_idoneita
             FROM tesserati_calcio t
             JOIN anagrafiche a ON a.id = t.anagrafica_id
@@ -2075,7 +2108,7 @@ def pagina_distinte():
                 tipo_def = sal.get("tipo_tessera") or p.get("tipo_tessera") or ("D/A" if p.get("gioca") else "D")
                 cols = st.columns([3, 2, 1, 1.2, 2])
                 cols[0].markdown(f"**{p['denominazione']}**  \ntessera {numero or '⚠️ mancante'}")
-                ruolo_sal = sal.get("ruolo") or "Dirigente accompagnatore"
+                ruolo_sal = sal.get("ruolo") or qualifiche.ruolo_in_distinta(p.get("ruolo_staff"), p.get("carica"))
                 opz_ruoli = RUOLI_DISTINTA if ruolo_sal in RUOLI_DISTINTA else [ruolo_sal] + RUOLI_DISTINTA
                 ruolo = cols[1].selectbox("Ruolo", opz_ruoli, index=opz_ruoli.index(ruolo_sal), key=f"{k}r{pid}", label_visibility="collapsed")
                 tipo = cols[2].text_input("Tipo", value=tipo_def, key=f"{k}dt{pid}", label_visibility="collapsed")
@@ -2537,8 +2570,6 @@ ETICHETTE_SQUADRE = {"PRIMA_SQUADRA": "Prima squadra", "JUNIORES": "Juniores", "
 # tipo di tesseramento -> (tipo tessera, gioca, socio di un'altra società)
 TIPI_TESSERAMENTO = {"Atleta": ("A", True, False), "Dirigente": ("D", False, False), "Dirigente che gioca": ("D/A", True, False),
                      "Socio di un'altra società (qui solo scheda attività)": (None, True, True)}
-RUOLI_TESSERAMENTO = {True: ["Portiere", "Difensore", "Centrocampista", "Attaccante"],
-                      False: ["Dirigente", "Dirigente Accompagnatore", "Allenatore", "Segretario", "Presidente", "Vice Presidente", "Consigliere", "Socio"]}
 PAGAMENTI = {"CONTANTI": "Contanti", "BONIFICO": "Bonifico", "POS": "POS", "PAYPAL": "PayPal"}
 
 def pagina_tesseramento():
@@ -2571,7 +2602,9 @@ def pagina_tesseramento():
         tipo_tessera, gioca, socio_altrove = TIPI_TESSERAMENTO[tipo_t]
         squadra = st.selectbox("Squadra", list(ETICHETTE_SQUADRE), format_func=ETICHETTE_SQUADRE.get,
                                index=list(ETICHETTE_SQUADRE).index("STAFF" if not gioca else "PRIMA_SQUADRA"), key=k + "sq")
-        ruolo = st.selectbox("Ruolo", RUOLI_TESSERAMENTO[gioca], key=k + "ruolo")
+        ruolo_campo = scegli_qualifica(st, "ruolo_campo", vuoto="Da completare", key=k + "campo_ruolo") if gioca else None
+        ruolo_staff = scegli_qualifica(st, "ruolo_staff", key=k + "staff")
+        carica = scegli_qualifica(st, "carica", key=k + "carica", help="Solo per chi è nel consiglio direttivo della società.")
         with st.expander("Tessera e documento (facoltativi)"):
             matricola = st.text_input("Numero tessera o scheda attività", key=k + "mat")
             tipo_doc = st.text_input("Documento d'identità (es. CIE, C.I., PT)", key=k + "tdoc")
@@ -2660,9 +2693,10 @@ def pagina_tesseramento():
                     "VALUES ('SOCIO_CALCIATORE', ?, ?, ?, ?, ?, ?)",
                     [nome, cf or None, telefono.strip() or None, email.strip() or None, tipo_doc.strip() or None, num_doc.strip() or None]).lastrowid
                 w_conn.execute(
-                    "INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, tipo_tessera, categoria, ruolo, data_tesseramento, quota_stagionale, "
-                    "gioca, socio_altra_societa) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)",
-                    [int(aid), matricola.strip() or None, tipo_tessera, squadra, ruolo, str(oggi), int(gioca), int(socio_altrove)])
+                    "INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, tipo_tessera, categoria, carica, ruolo_campo, ruolo_staff, "
+                    "data_tesseramento, quota_stagionale, gioca, socio_altra_societa) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+                    [int(aid), matricola.strip() or None, tipo_tessera, squadra, carica, ruolo_campo, ruolo_staff, str(oggi),
+                     int(gioca), int(socio_altrove)])
                 if data_scad:
                     w_conn.execute(
                         "INSERT INTO certificati_medici (anagrafica_id, tipo, data_rilascio, data_scadenza, medico_certificatore, stato_idoneita) "
@@ -4903,9 +4937,9 @@ def pagina_squadra():
     categorie_sq = [c for c in CATEGORIE_LISTA if c != "STAFF"]
     df_gioc = leggi_df(
         """
-        SELECT a.id, a.denominazione, a.telefono, a.email, t.categoria, c.scad
+        SELECT a.id, a.denominazione, a.telefono, a.email, t.categoria, c.data_scadenza AS scad, c.stato_idoneita AS idoneita
         FROM tesserati_calcio t JOIN anagrafiche a ON a.id = t.anagrafica_id
-        LEFT JOIN (SELECT anagrafica_id, MAX(data_scadenza) AS scad FROM certificati_medici GROUP BY anagrafica_id) c ON c.anagrafica_id = a.id
+        LEFT JOIN certificati_medici c ON c.id = (SELECT id FROM certificati_medici WHERE anagrafica_id = a.id ORDER BY data_scadenza DESC, id DESC LIMIT 1)
         WHERE t.stato = 'ATTIVO' AND t.gioca = 1
         ORDER BY a.denominazione
         """)
@@ -4916,8 +4950,10 @@ def pagina_squadra():
             st.info("Non hai ancora squadre assegnate: chiedi all'amministratore di indicarle nella pagina «Utenti e registro».")
             return
     cat_sq = st.selectbox("Squadra", usate, key="sq_categoria")
-    gioc_cat = df_gioc[df_gioc["categoria"] == cat_sq]
+    # Con la squadra c'è anche chi è registrato nello Staff ma gioca (dirigente/atleta, anche se altre volte fa l'allenatore)
+    gioc_cat = df_gioc[df_gioc["categoria"].isin([cat_sq, "STAFF"])]
     nomi_sq = {int(r.id): r.denominazione for r in gioc_cat.itertuples()}
+    motivi_cert = lambda giorno: {int(r.id): squadra.motivo_certificato(r.scad, r.idoneita, giorno) for r in gioc_cat.itertuples()}
     con_contabilita = utente_corrente()["ruolo"] in ("ADMIN", "SEGRETERIA")  # solo la segreteria registra le ammende come debiti
     schede_squadra = ["⚽ Convocazioni", "✅ Presenze allenamenti", "📝 Tabellino", "📊 Statistiche", "👥 Rosa", "⚖️ Disciplina"]
     scheda_squadra = scheda_attiva(schede_squadra, "squadra_scheda")
@@ -4928,11 +4964,11 @@ def pagina_squadra():
         scheda_tabellino(cat_sq, nomi_sq)
 
     if scheda_squadra == schede_squadra[4]:
-        oggi_rosa = datetime.date.today().isoformat()
+        motivi_oggi = motivi_cert(datetime.date.today())
         st.dataframe(pd.DataFrame({
             "Giocatore": gioc_cat["denominazione"], "Telefono": gioc_cat["telefono"].fillna(""), "Email": gioc_cat["email"].fillna(""),
-            "Certificato medico": [f"✅ valido fino al {pd.Timestamp(s).strftime('%d/%m/%Y')}" if pd.notna(s) and str(s) >= oggi_rosa
-                                   else "⛔ scaduto o mancante" for s in gioc_cat["scad"]],
+            "Certificato medico": [f"🛑 {motivi_oggi[int(a)].removeprefix('certificato medico').lstrip(': ')}" if motivi_oggi[int(a)]
+                                   else f"✅ valido fino al {pd.Timestamp(s).strftime('%d/%m/%Y')}" for a, s in zip(gioc_cat["id"], gioc_cat["scad"])],
             "Disciplina": [situazioni[int(a)][1] if int(a) in situazioni else "" for a in gioc_cat["id"]],
         }), width="stretch", hide_index=True)
         st.caption(f"{len(gioc_cat)} giocatori attivi.")
@@ -4952,10 +4988,14 @@ def pagina_squadra():
                    else (f" · contro {cal_righe[i].avversario}" if cal_righe[i].avversario else ""))),
             help="Le partite del calendario importato che non hanno ancora i convocati: data, ora, avversario e campo arrivano già compilati.")
         cal = cal_righe.get(cal_id)
+        st.markdown("**➕ Nuova convocazione**")
+        # La data sta fuori dal modulo: cambiandola si aggiorna subito chi si può convocare
+        data_cv = st.columns(3)[0].date_input("Data della partita", value=datetime.date.fromisoformat(str(cal.data)) if cal else datetime.date.today(),
+                                              format="DD/MM/YYYY", key=f"sq_data_cv_{cat_sq}_{cal_id}")
+        motivi_gara = motivi_cert(data_cv)
+        convocabili = [a for a in nomi_sq if not motivi_gara[a]]
         with st.form(f"nuova_convocazione_{cal_id}", clear_on_submit=True):
-            st.markdown("**➕ Nuova convocazione**")
-            k1, k2, k3 = st.columns(3)
-            data_cv = k1.date_input("Data della partita", value=datetime.date.fromisoformat(str(cal.data)) if cal else datetime.date.today(), format="DD/MM/YYYY")
+            k2, k3 = st.columns(2)
             ora_cv = k2.text_input("Ora della partita", value=valore_pulito(cal.ora) or "" if cal else "", placeholder="15:00")
             avv_cv = k3.text_input("Avversario", value=valore_pulito(cal.avversario) or "" if cal else "")
             k4, k5, k6 = st.columns(3)
@@ -4963,11 +5003,11 @@ def pagina_squadra():
             rit_ora_cv = k5.text_input("Ora del ritrovo", placeholder="13:45")
             rit_luogo_cv = k6.text_input("Luogo del ritrovo")
             situazioni_gara = situazione_disciplinare(set(nomi_sq), cat_sq, data_cv)  # alla data della partita
-            def etichetta_conv(aid):
-                scad = gioc_cat.loc[gioc_cat["id"] == aid, "scad"].iloc[0]
-                valido = pd.notna(scad) and str(scad) >= str(data_cv)
-                return nomi_sq[aid] + ("" if valido else " ⛔ certificato non valido") + segno_disciplina(situazioni_gara.get(int(aid)))
-            conv_cv = st.multiselect("Convocati", list(nomi_sq), format_func=etichetta_conv, placeholder="Scrivi il nome per cercare o scegli i giocatori")
+            conv_cv = st.multiselect("Convocati", convocabili, format_func=lambda a: nomi_sq[a] + segno_disciplina(situazioni_gara.get(a)),
+                                     placeholder="Scrivi il nome per cercare o scegli i giocatori")
+            if len(convocabili) < len(nomi_sq):
+                st.error("🛑 **Non convocabili**: senza un certificato medico valido il giorno della partita\n\n"
+                         + "\n".join(f"- 🛑 {nomi_sq[a]}: {m}" for a, m in motivi_gara.items() if m))
             note_cv = st.text_area("Note per i convocati (facoltative)", height=70, placeholder="es. portare la tuta di rappresentanza")
             if st.form_submit_button("💾 Salva la convocazione", type="primary"):
                 if not conv_cv:
@@ -5019,6 +5059,12 @@ def pagina_squadra():
             conv_nomi = leggi_df("SELECT a.denominazione FROM presenze_evento p JOIN anagrafiche a ON a.id = p.anagrafica_id "
                                  "WHERE p.evento_id = ? AND p.stato = 'CONVOCATO'", [ev_sel])["denominazione"].tolist()
             testo_cv = squadra.testo_convocazione({k: (None if pd.isna(v) else v) for k, v in riga_ev.items()}, conv_nomi, NOME_SOCIETA)
+            motivi_salvata = motivi_cert(riga_ev["data"])
+            fuori_regola = [a for a in leggi_df("SELECT anagrafica_id FROM presenze_evento WHERE evento_id = ? AND stato = 'CONVOCATO'",
+                                                [ev_sel])["anagrafica_id"] if motivi_salvata.get(int(a))]
+            if fuori_regola and str(riga_ev["data"]) >= str(datetime.date.today()):  # per le partite passate conta quanto accaduto
+                st.error("🛑 **In questa convocazione ci sono giocatori che non possono giocare**\n\n"
+                         + "\n".join(f"- 🛑 {nomi_sq[int(a)]}: {motivi_salvata[int(a)]}" for a in fuori_regola))
             st.code(testo_cv, language=None, wrap_lines=True)
             b1, b2 = st.columns([1, 1])
             b1.link_button("💬 Condividi su WhatsApp", "https://wa.me/?text=" + urllib.parse.quote(testo_cv),

@@ -711,6 +711,10 @@ def init_db(versione_schema=None):
         "ALTER TABLE tesserati_calcio ADD COLUMN numero_maglia INTEGER;",
         # Libro soci: data in cui la persona ha smesso di essere socia (stato INATTIVO)
         "ALTER TABLE tesserati_calcio ADD COLUMN data_uscita TEXT;",
+        # Qualifiche separate: carica in società, ruolo in campo e ruolo nello staff (il vecchio «ruolo» resta come riserva)
+        "ALTER TABLE tesserati_calcio ADD COLUMN carica TEXT;",
+        "ALTER TABLE tesserati_calcio ADD COLUMN ruolo_campo TEXT;",
+        "ALTER TABLE tesserati_calcio ADD COLUMN ruolo_staff TEXT;",
         # Lavoro sportivo: collaboratore già iscritto ad altra previdenza obbligatoria o pensionato (aliquota INPS diversa)
         "ALTER TABLE collaboratori_sportivi ADD COLUMN altra_previdenza INTEGER NOT NULL DEFAULT 0;",
         # Ricevuta: chi ha pagato, se diverso da chi pratica lo sport (es. il genitore, per la detrazione)

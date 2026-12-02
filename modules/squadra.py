@@ -7,6 +7,17 @@ def _data_it(data):
     return "/".join(reversed(str(data)[:10].split("-")))
 
 
+def motivo_certificato(scadenza, idoneita, giorno):
+    """Perché il certificato non permette di giocare in quel giorno ('' se è in regola). Date AAAA-MM-GG."""
+    if not isinstance(scadenza, str) or not scadenza:
+        return "certificato medico mancante"
+    if scadenza[:10] < str(giorno)[:10]:
+        return f"certificato medico scaduto il {_data_it(scadenza)}"
+    if idoneita in ("NON_IDONEO", "IN_ATTESA"):
+        return f"certificato medico: {idoneita.replace('_', ' ').lower()}"
+    return ""
+
+
 def testo_convocazione(evento, convocati, societa=""):
     """Messaggio da incollare nel gruppo WhatsApp della squadra.
 

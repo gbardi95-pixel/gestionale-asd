@@ -33,3 +33,6 @@ import/
 backup/
 output/
 *.zip
+
+# Registri dei comandi
+*.log
