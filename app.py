@@ -4932,12 +4932,38 @@ def importa_calendario(cat_sq):
                 st.error(f"Errore nella registrazione del calendario: {ex_reg}")
 
 
+def compila_ruoli_campo(cat_sq, giocatori):
+    """Ruolo in campo dei giocatori di una squadra: lo compila anche l'allenatore, che non apre la pagina Soci."""
+    with st.expander("✏️ Compila i ruoli in campo"):
+        with st.form(f"ruoli_campo_{cat_sq}"):
+            colonne = st.columns(3)
+            scelti = {}
+            for n, r in enumerate(giocatori.itertuples()):
+                attuale = qualifiche.testo(r.ruolo_campo)
+                valori = [""] + qualifiche.RUOLI_CAMPO + ([attuale] if attuale and attuale not in qualifiche.RUOLI_CAMPO else [])
+                scelti[int(r.id)] = (attuale, colonne[n % 3].selectbox(r.denominazione, valori, index=valori.index(attuale),
+                                                                       format_func=lambda v: v or "da completare", key=f"ruolo_campo_{r.id}_{attuale}"))
+            if st.form_submit_button("💾 Salva i ruoli", type="primary"):
+                cambiati = {aid: nuovo for aid, (prima, nuovo) in scelti.items() if nuovo != prima}
+                if not cambiati:
+                    st.info("Non hai cambiato nessun ruolo.")
+                else:
+                    try:
+                        with db_write() as w_conn:
+                            for aid, nuovo in cambiati.items():
+                                w_conn.execute("UPDATE tesserati_calcio SET ruolo_campo = ? WHERE anagrafica_id = ?", [nuovo or None, aid])
+                        st.session_state["flash"] = f"Ruoli in campo salvati: {len(cambiati)}."
+                        st.rerun()
+                    except Exception as ex_ru:
+                        st.error(f"Errore nel salvataggio dei ruoli: {ex_ru}")
+
+
 def pagina_squadra():
     st.subheader("📣 Convocazioni e presenze")
     categorie_sq = [c for c in CATEGORIE_LISTA if c != "STAFF"]
     df_gioc = leggi_df(
         """
-        SELECT a.id, a.denominazione, a.telefono, a.email, t.categoria, c.data_scadenza AS scad, c.stato_idoneita AS idoneita
+        SELECT a.id, a.denominazione, a.telefono, a.email, t.categoria, t.ruolo_campo, c.data_scadenza AS scad, c.stato_idoneita AS idoneita
         FROM tesserati_calcio t JOIN anagrafiche a ON a.id = t.anagrafica_id
         LEFT JOIN certificati_medici c ON c.id = (SELECT id FROM certificati_medici WHERE anagrafica_id = a.id ORDER BY data_scadenza DESC, id DESC LIMIT 1)
         WHERE t.stato = 'ATTIVO' AND t.gioca = 1
@@ -4966,12 +4992,15 @@ def pagina_squadra():
     if scheda_squadra == schede_squadra[4]:
         motivi_oggi = motivi_cert(datetime.date.today())
         st.dataframe(pd.DataFrame({
-            "Giocatore": gioc_cat["denominazione"], "Telefono": gioc_cat["telefono"].fillna(""), "Email": gioc_cat["email"].fillna(""),
+            "Giocatore": gioc_cat["denominazione"], "Ruolo in campo": [qualifiche.testo(v) or "da completare" for v in gioc_cat["ruolo_campo"]],
+            "Telefono": gioc_cat["telefono"].fillna(""), "Email": gioc_cat["email"].fillna(""),
             "Certificato medico": [f"🛑 {motivi_oggi[int(a)].removeprefix('certificato medico').lstrip(': ')}" if motivi_oggi[int(a)]
                                    else f"✅ valido fino al {pd.Timestamp(s).strftime('%d/%m/%Y')}" for a, s in zip(gioc_cat["id"], gioc_cat["scad"])],
             "Disciplina": [situazioni[int(a)][1] if int(a) in situazioni else "" for a in gioc_cat["id"]],
         }), width="stretch", hide_index=True)
         st.caption(f"{len(gioc_cat)} giocatori attivi.")
+        if utenti.puo_scrivere(utente_corrente()["ruolo"]) and nomi_sq:
+            compila_ruoli_campo(cat_sq, gioc_cat)
 
     if scheda_squadra == schede_squadra[0]:
         importa_calendario(cat_sq)
