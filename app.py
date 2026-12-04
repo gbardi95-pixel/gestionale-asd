@@ -1536,7 +1536,8 @@ def pagina_soci():
                 cur_scad = first_val(df_c, "data_scadenza")
                 cur_medico = first_val(df_c, "medico_certificatore")
 
-                with st.form("form_edit_anagrafica"):
+                # Il nome del modulo porta la persona: ciò che si scrive senza salvare non passa a un'altra scheda
+                with st.form(f"form_edit_anagrafica_{selected_anag_id}"):
                     st.markdown(f"#### Scheda di: **{cur_nome}**")
                     e_col1, e_col2, e_col3 = st.columns(3)
                     e_nome = e_col1.text_input("Cognome e Nome*", value=cur_nome)
@@ -5123,7 +5124,15 @@ def pagina_squadra():
                                               format="DD/MM/YYYY", key=f"sq_data_cv_{cat_sq}_{cal_id}")
         motivi_gara = motivi_cert(data_cv)
         convocabili = [a for a in nomi_sq if not motivi_gara[a]]
-        with st.form(f"nuova_convocazione_{cal_id}", clear_on_submit=True):
+        # Fuori dal calendario in una data che ha già i convocati: non si somma nulla, si sostituisce solo su richiesta
+        df_gia = None if cal else leggi_df(
+            "SELECT e.id, e.avversario FROM eventi_squadra e WHERE e.tipo = 'PARTITA' AND e.categoria = ? AND e.data = ? "
+            "AND EXISTS (SELECT 1 FROM presenze_evento p WHERE p.evento_id = e.id AND p.stato = 'CONVOCATO') ORDER BY e.id LIMIT 1",
+            [cat_sq, str(data_cv)])
+        gia = None if df_gia is None or df_gia.empty else df_gia.iloc[0]
+        # Il modulo si svuota solo dopo un salvataggio riuscito (cambia nome): se il salvataggio è rifiutato, quanto scritto resta
+        n_salvate = st.session_state.get("sq_conv_salvate", 0)
+        with st.form(f"nuova_convocazione_{cat_sq}_{cal_id}_{n_salvate}"):
             k2, k3 = st.columns(2)
             ora_cv = k2.text_input("Ora della partita", value=valore_pulito(cal.ora) or "" if cal else "", placeholder="15:00")
             avv_cv = k3.text_input("Avversario", value=valore_pulito(cal.avversario) or "" if cal else "")
@@ -5138,9 +5147,17 @@ def pagina_squadra():
                 st.error("🛑 **Non convocabili**: senza un certificato medico valido il giorno della partita\n\n"
                          + "\n".join(f"- 🛑 {nomi_sq[a]}: {m}" for a, m in motivi_gara.items() if m))
             note_cv = st.text_area("Note per i convocati (facoltative)", height=70, placeholder="es. portare la tuta di rappresentanza")
+            sostituisci = False
+            if gia is not None:
+                contro_gia = f" contro {valore_pulito(gia['avversario'])}" if valore_pulito(gia["avversario"]) else ""
+                st.warning(f"In questa data c'è già una convocazione{contro_gia}. Per cambiarla scegli qui sopra **tutti** i giocatori "
+                           "e spunta «Sostituisci»: i campi che lasci vuoti restano com'erano.")
+                sostituisci = st.checkbox("Sostituisci la convocazione già salvata")
             if st.form_submit_button("💾 Salva la convocazione", type="primary"):
                 if not conv_cv:
                     st.error("Scegli almeno un convocato.")
+                elif gia is not None and not sostituisci:
+                    st.error("Non ho salvato: in questa data c'è già una convocazione. Spunta «Sostituisci la convocazione già salvata» oppure cambia data.")
                 else:
                     try:
                         with db_write() as w_conn:
@@ -5149,12 +5166,16 @@ def pagina_squadra():
                                 w_conn.execute("UPDATE eventi_squadra SET data = ?, ora = ?, avversario = ?, luogo = ?, ritrovo_ora = ?, ritrovo_luogo = ?, note = ? WHERE id = ?",
                                                [str(data_cv), ora_cv.strip() or None, avv_cv.strip() or None, luogo_cv.strip() or None,
                                                 rit_ora_cv.strip() or None, rit_luogo_cv.strip() or None, note_cv.strip() or None, ev])
-                            elif w_conn.execute("SELECT 1 FROM eventi_squadra WHERE tipo = 'PARTITA' AND categoria = ? AND data = ?", [cat_sq, str(data_cv)]).fetchone():
-                                # la partita esiste già (per esempio creata dalla distinta): si aggiunge la convocazione a quella
-                                ev = int(w_conn.execute("SELECT id FROM eventi_squadra WHERE tipo = 'PARTITA' AND categoria = ? AND data = ? ORDER BY id LIMIT 1",
-                                                        [cat_sq, str(data_cv)]).fetchone()[0])
+                            elif gia is not None or w_conn.execute("SELECT 1 FROM eventi_squadra WHERE tipo = 'PARTITA' AND categoria = ? AND data = ?",
+                                                                   [cat_sq, str(data_cv)]).fetchone():
+                                # la partita esiste già (in calendario, creata dalla distinta o da sostituire): la convocazione va su quella
+                                ev = int(gia["id"]) if gia is not None else int(w_conn.execute(
+                                    "SELECT id FROM eventi_squadra WHERE tipo = 'PARTITA' AND categoria = ? AND data = ? ORDER BY id LIMIT 1",
+                                    [cat_sq, str(data_cv)]).fetchone()[0])
+                                if gia is not None:
+                                    w_conn.execute("DELETE FROM presenze_evento WHERE evento_id = ? AND stato = 'CONVOCATO'", [ev])
                                 w_conn.execute("UPDATE eventi_squadra SET ora = COALESCE(?, ora), avversario = COALESCE(?, avversario), luogo = COALESCE(?, luogo), "
-                                               "ritrovo_ora = ?, ritrovo_luogo = ?, note = ? WHERE id = ?",
+                                               "ritrovo_ora = COALESCE(?, ritrovo_ora), ritrovo_luogo = COALESCE(?, ritrovo_luogo), note = COALESCE(?, note) WHERE id = ?",
                                                [ora_cv.strip() or None, avv_cv.strip() or None, luogo_cv.strip() or None,
                                                 rit_ora_cv.strip() or None, rit_luogo_cv.strip() or None, note_cv.strip() or None, ev])
                             else:
@@ -5165,7 +5186,8 @@ def pagina_squadra():
                                      rit_ora_cv.strip() or None, rit_luogo_cv.strip() or None, note_cv.strip() or None]).lastrowid
                             for aid in conv_cv:
                                 w_conn.execute("INSERT OR REPLACE INTO presenze_evento (evento_id, anagrafica_id, stato) VALUES (?, ?, 'CONVOCATO')", [ev, int(aid)])
-                        st.session_state["flash"] = f"Convocazione salvata: {len(conv_cv)} giocatori."
+                        st.session_state["flash"] = f"Convocazione {'sostituita' if gia is not None else 'salvata'}: {len(conv_cv)} giocatori."
+                        st.session_state["sq_conv_salvate"] = n_salvate + 1
                         st.session_state["sq_conv_sel_id"] = ev
                         st.rerun()
                     except Exception as ex_cv:
