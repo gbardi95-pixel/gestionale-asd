@@ -180,7 +180,7 @@ def cancella_ricordo(conn, chiave):
 # REGISTRO ATTIVITÀ: riassunto delle scritture fatte in un salvataggio
 # ---------------------------------------------------------
 ETICHETTE_TABELLE = {
-    "anagrafiche": "anagrafica", "tesserati_calcio": "tesseramento", "certificati_medici": "certificato medico",
+    "anagrafiche": "anagrafica", "incarichi": "storico incarichi", "tesserati_calcio": "tesseramento", "certificati_medici": "certificato medico",
     "accessi_ricordati": None, "ricevute_istituzionali": "ricevuta", "movimenti_prima_nota": "prima nota", "righe_prima_nota": None,
     "fatture_passive": "spesa", "compensi_sportivi": "compenso", "collaboratori_sportivi": "collaboratore",
     "rimborsi_trasferta": "rimborso", "fatture_sponsor_398": "fattura sponsor", "incassi_sponsor": "incasso sponsor",

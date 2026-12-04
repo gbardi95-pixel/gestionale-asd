@@ -3,6 +3,8 @@ import sqlite3
 import time
 import streamlit as st
 
+from modules import incarichi
+
 # Piano dei Conti predefinito per ASD Calcio a 11 (Legge 398/91)
 PIANO_DEI_CONTI_ASD = [
     # 10. ATTIVITÀ
@@ -749,6 +751,21 @@ def init_db(versione_schema=None):
             cursor.execute(alter_sql)
         except Exception:
             pass  # colonna già presente
+
+    # Storico degli incarichi nel consiglio direttivo; al primo avvio vi entrano le cariche già presenti
+    storico_nuovo = not cursor.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'incarichi'").fetchone()
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS incarichi (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        anagrafica_id INTEGER NOT NULL REFERENCES anagrafiche(id) ON DELETE CASCADE,
+        carica TEXT NOT NULL,
+        dal TEXT,
+        al TEXT,
+        note TEXT
+    );
+    """)
+    if storico_nuovo:
+        cursor.execute(incarichi.SQL_PRIMO_RIEMPIMENTO)
 
     # Numeri di ricevute e fatture univoci (se nel DB esistono già doppioni l'indice non viene creato)
     for indice_sql in (

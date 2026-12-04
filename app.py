@@ -13,7 +13,7 @@ import warnings
 import pandas as pd
 import streamlit as st
 from contextlib import contextmanager
-from modules import backup, calendario, disciplina, distinte, esercizio, estratti, f24, fattura_xml, lavoro_sportivo, libro_soci, preventivo, qualifiche, quote, rendiconto_pdf, ricevuta_pdf, scadenze, solleciti, sportbit, squadra, tesseramento, utenti
+from modules import backup, calendario, disciplina, distinte, esercizio, estratti, f24, fattura_xml, incarichi, lavoro_sportivo, libro_soci, preventivo, qualifiche, quote, rendiconto_pdf, ricevuta_pdf, scadenze, solleciti, sportbit, squadra, tesseramento, utenti
 from modules import cap as cap_comuni
 from modules.db import ERRORE_ESERCIZIO_CHIUSO, PIANO_DEI_CONTI_ASD, _turso_credentials, connessione_replica, get_connection, init_db, usa_turso, versione_schema_db
 
@@ -22,7 +22,7 @@ from modules.db import ERRORE_ESERCIZIO_CHIUSO, PIANO_DEI_CONTI_ASD, _turso_cred
 # ---------------------------------------------------------
 # Incrementare a ogni modifica dello schema del DB: forza init_db() (e le migrazioni)
 # anche quando Streamlit Cloud aggiorna il codice senza riavviare il server.
-VERSIONE_SCHEMA_DB = 22
+VERSIONE_SCHEMA_DB = 23
 
 @st.cache_resource(show_spinner="Avvio dell'app…")
 def _setup_database(versione_schema):
@@ -1068,10 +1068,88 @@ def scheda_attiva(etichette, chiave):
     return scelta
 
 
+def scheda_storico_incarichi():
+    """Archivio delle cariche nel consiglio direttivo, con le date: la carica in corso segue quella scritta nella scheda della persona."""
+    st.markdown("#### 🏛️ Storico degli incarichi")
+    st.caption("Gli incarichi in corso seguono la carica scritta nella scheda della persona: per cambiarla o chiuderla usa «✏️ Modifica / Elimina Scheda». "
+               "Qui si aggiungono quelli passati e si correggono le date.")
+    df = leggi_df(incarichi.SQL_ELENCO)
+    vista = incarichi.tabella(df)
+    if vista.empty:
+        st.info("Nessun incarico registrato.")
+    else:
+        st.dataframe(vista, width="stretch", hide_index=True)
+        st.download_button("📥 Scarica lo storico (.xlsx)", excel_da_fogli([("Storico incarichi", vista)], f"{NOME_SOCIETA} · Storico degli incarichi"),
+                           file_name="storico_incarichi.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    if not utenti.puo_scrivere(utente_corrente()["ruolo"]):
+        return
+    minima = datetime.date(1950, 1, 1)
+
+    with st.expander("➕ Aggiungi un incarico passato"):
+        persone = leggi_df("SELECT id, denominazione, codice_fiscale FROM anagrafiche WHERE tipo IN ('SOCIO_CALCIATORE', 'ALTRO') ORDER BY denominazione")
+        nomi = {int(r.id): r.denominazione + (f" ({r.codice_fiscale})" if r.codice_fiscale else "") for r in persone.itertuples()}
+        with st.form("inc_nuovo"):
+            n1, n2 = st.columns(2)
+            aid = n1.selectbox("Persona", list(nomi), index=None, format_func=nomi.get, placeholder="Scegli la persona")
+            carica = n2.selectbox("Incarico", qualifiche.CARICHE, index=None, placeholder="Scegli l'incarico")
+            d1, d2 = st.columns(2)
+            dal = d1.date_input("Dal (vuoto = da completare)", value=None, min_value=minima, format="DD/MM/YYYY")
+            al = d2.date_input("Al", value=None, min_value=minima, format="DD/MM/YYYY")
+            note = st.text_input("Note (es. estremi del verbale)", key="inc_note_nuovo")
+            if st.form_submit_button("💾 Aggiungi all'archivio"):
+                errore = ("Scegli la persona e l'incarico." if aid is None or carica is None
+                          else "Indica quando è finito l'incarico: quelli in corso si segnano nella scheda della persona." if al is None
+                          else incarichi.errore_date(dal, al))
+                if errore:
+                    st.error(errore)
+                else:
+                    with db_write() as w_conn:
+                        w_conn.execute("INSERT INTO incarichi (anagrafica_id, carica, dal, al, note) VALUES (?, ?, ?, ?, ?)",
+                                       [int(aid), carica, dal.isoformat() if dal else None, al.isoformat(), note.strip() or None])
+                    st.session_state["flash"] = "Incarico aggiunto allo storico."
+                    st.rerun()
+
+    if df.empty:
+        return
+    with st.expander("✏️ Correggi una riga"):
+        righe = {int(r["id"]): r for r in df.to_dict("records")}
+        etichette = {int(i): " · ".join(vista.iloc[n][["Persona", "Incarico"]]) + f" · dal {vista.iloc[n]['Dal']} · al {vista.iloc[n]['Al']}"
+                     for n, i in enumerate(df["id"])}
+        rid = st.selectbox("Riga da correggere", list(etichette), index=None, format_func=etichette.get, placeholder="Scegli la riga", key="inc_riga")
+        if rid is None:
+            return
+        r = righe[rid]
+        data_di = lambda v: None if not qualifiche.testo(v) else datetime.date.fromisoformat(qualifiche.testo(v)[:10])
+        in_corso = data_di(r["al"]) is None
+        with st.form(f"inc_correggi_{rid}"):
+            m1, m2 = st.columns(2)
+            nuovo_dal = m1.date_input("Data di inizio (vuota = da completare)", value=data_di(r["dal"]), min_value=minima, format="DD/MM/YYYY", key=f"inc_dal_{rid}")
+            nuovo_al = None if in_corso else m2.date_input("Data di fine", value=data_di(r["al"]), min_value=minima, format="DD/MM/YYYY", key=f"inc_al_{rid}")
+            nuove_note = st.text_input("Note", value=qualifiche.testo(r["note"]), key=f"inc_note_{rid}")
+            if st.form_submit_button("💾 Salva la correzione"):
+                errore = ("La data di fine di un incarico concluso non si può lasciare vuota." if not in_corso and nuovo_al is None
+                          else incarichi.errore_date(nuovo_dal, nuovo_al))
+                if errore:
+                    st.error(errore)
+                else:
+                    with db_write() as w_conn:
+                        w_conn.execute("UPDATE incarichi SET dal = ?, al = ?, note = ? WHERE id = ?",
+                                       [nuovo_dal.isoformat() if nuovo_dal else None, nuovo_al.isoformat() if nuovo_al else None,
+                                        nuove_note.strip() or None, rid])
+                    st.session_state["flash"] = "Storico corretto."
+                    st.rerun()
+        if not in_corso and st.button("🗑️ Elimina la riga", key=f"inc_elimina_{rid}"):
+            with db_write() as w_conn:
+                w_conn.execute("DELETE FROM incarichi WHERE id = ?", [rid])
+            st.session_state.pop("inc_riga", None)
+            st.session_state["flash"] = "Riga eliminata dallo storico."
+            st.rerun()
+
+
 def pagina_soci():
     st.subheader("🏃 Gestione Anagrafiche: Soci, Dirigenza e Atleti")
 
-    schede_soci = ["📋 Elenco Anagrafiche & Filtri", "➕ Inserimento & Importazione", "✏️ Modifica / Elimina Scheda", "📒 Libro soci"]
+    schede_soci = ["📋 Elenco Anagrafiche & Filtri", "➕ Inserimento & Importazione", "✏️ Modifica / Elimina Scheda", "📒 Libro soci", "🏛️ Storico incarichi"]
     scheda = scheda_attiva(schede_soci, "soci_scheda")
 
     if scheda == schede_soci[0]:
@@ -1222,6 +1300,7 @@ def pagina_soci():
                                     [int(anag_id), str(matricola).strip(), str(tipo_tess).strip() or None, int(maglia) or None, str(categoria), carica, ruolo_campo, ruolo_staff,
                                      float(quota), int(gioca), int(socio_altrove)]
                                 )
+                                incarichi.registra_carica(w_conn, anag_id, carica)
 
                                 if data_scad:
                                     w_conn.execute(
@@ -1382,6 +1461,7 @@ def pagina_soci():
                                         [int(anag_id), matricola, categoria, ruolo, nuove["carica"], nuove["ruolo_campo"], nuove["ruolo_staff"],
                                          quota_stag, gioca_imp]
                                     )
+                                    incarichi.registra_carica(w_conn, anag_id, nuove["carica"])
 
                                     if scad_medica and scad_medica.lower() != "nan":
                                         rilascio = data_ril if (data_ril and data_ril.lower() != "nan") else ""
@@ -1465,8 +1545,10 @@ def pagina_soci():
                     e_scheda = st.text_input("N° Scheda Attività (secondo tesseramento, es. dirigente che gioca)", value=cur_scheda)
 
                     st.markdown("**🏛️ In società**")
-                    e_col4, e_col6 = st.columns(2)
+                    e_col4, e_col5, e_col6 = st.columns(3)
                     e_carica = scegli_qualifica(e_col4, "carica", cur_carica)
+                    e_carica_dal = e_col5.date_input("Carica dal (solo se la cambi)", value=datetime.date.today(), min_value=datetime.date(1950, 1, 1),
+                                                     format="DD/MM/YYYY", help="La data del cambio: chiude l'incarico precedente nello storico e apre il nuovo.")
                     e_quota = e_col6.number_input("Quota personalizzata (€)", value=float(cur_quota), step=10.0,
                                                   help="Lascia 0 per usare la quota dei Parametri Stagione.")
 
@@ -1539,6 +1621,16 @@ def pagina_soci():
                         if e_ammissione and uscita_salva and uscita_salva < e_ammissione.isoformat():
                             st.error("La data di uscita non può essere precedente alla data di ammissione.")
                             st.stop()
+                        carica_cambiata = (e_carica or "") != qualifiche.testo(cur_carica)
+                        if carica_cambiata:
+                            if not e_carica_dal:
+                                st.error("Hai cambiato la carica: indica da che data.")
+                                st.stop()
+                            aperti = leggi_df("SELECT dal FROM incarichi WHERE anagrafica_id = ? AND al IS NULL AND dal IS NOT NULL", [int(selected_anag_id)])
+                            if not aperti.empty and e_carica_dal.isoformat() < str(aperti["dal"].max()):
+                                st.error(f"La data del cambio di carica è precedente all'inizio dell'incarico in corso "
+                                         f"({pd.to_datetime(aperti['dal'].max()).strftime('%d/%m/%Y')}). Controlla la data o correggila nello storico incarichi.")
+                                st.stop()
                         res_cap, res_comune, res_prov, avviso_cap = cap_comuni.completa(
                             indice_cap() if (str(e_cap).strip() or str(e_comune).strip()) else None, e_cap, e_comune, e_prov)
                         try:
@@ -1571,6 +1663,9 @@ def pagina_soci():
                                          float(e_quota), str(e_stato),
                                          int(e_gioca), int(e_socio_altrove), uscita_salva]
                                     )
+
+                                if carica_cambiata:
+                                    incarichi.registra_carica(w_conn, selected_anag_id, e_carica, e_carica_dal.isoformat())
 
                                 if e_data_scad:
                                     if has_cert:
@@ -1611,6 +1706,7 @@ def pagina_soci():
                             try:
                                 with db_write() as w_conn:
                                     w_conn.execute("DELETE FROM certificati_medici WHERE anagrafica_id = ?", [selected_anag_id])
+                                    w_conn.execute("DELETE FROM incarichi WHERE anagrafica_id = ?", [selected_anag_id])
                                     w_conn.execute("DELETE FROM tesserati_calcio WHERE anagrafica_id = ?", [selected_anag_id])
                                     w_conn.execute("DELETE FROM collaboratori_sportivi WHERE anagrafica_id = ?", [selected_anag_id])
                                     w_conn.execute("DELETE FROM anagrafiche WHERE id = ?", [selected_anag_id])
@@ -1675,6 +1771,9 @@ def pagina_soci():
         st.download_button("📥 Scarica il libro soci (.xlsx)", excel_da_fogli([("Libro soci", df_libro)], libro_soci.titolo(NOME_SOCIETA, es_ls, ini_ls, fin_ls)),
                            file_name=f"libro_soci_{es_ls.replace('/', '-')}.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+    if scheda == schede_soci[4]:
+        scheda_storico_incarichi()
 
 # ---------------------------------------------------------
 # 3. RICEVUTE ISTITUZIONALI (ART. 4 DPR 633/72)
@@ -2697,6 +2796,7 @@ def pagina_tesseramento():
                     "data_tesseramento, quota_stagionale, gioca, socio_altra_societa) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
                     [int(aid), matricola.strip() or None, tipo_tessera, squadra, carica, ruolo_campo, ruolo_staff, str(oggi),
                      int(gioca), int(socio_altrove)])
+                incarichi.registra_carica(w_conn, aid, carica)
                 if data_scad:
                     w_conn.execute(
                         "INSERT INTO certificati_medici (anagrafica_id, tipo, data_rilascio, data_scadenza, medico_certificatore, stato_idoneita) "

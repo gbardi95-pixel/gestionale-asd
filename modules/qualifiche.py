@@ -6,6 +6,8 @@ Il vecchio campo unico «ruolo» resta nel database come riserva: da qui si rica
 """
 import pandas as pd
 
+from modules import incarichi
+
 CARICHE = ["Presidente", "Vicepresidente", "Segretario", "Tesoriere", "Consigliere"]  # tutte nel consiglio direttivo
 RUOLI_CAMPO = ["Portiere", "Difensore", "Centrocampista", "Attaccante"]
 RUOLI_STAFF = ["Allenatore", "Allenatore in seconda", "Preparatore atletico", "Massaggiatore", "Medico", "Dirigente",
@@ -119,3 +121,5 @@ def applica_conversione(conn, piano):
         if campi:
             assegnazioni = ", ".join(f"{c} = ?" for c in campi)
             conn.execute(f"UPDATE tesserati_calcio SET {assegnazioni} WHERE id = ?", [p["nuovo"][c] for c in campi] + [p["id"]])
+        if p["nuovo"].get("carica"):
+            incarichi.registra_carica(conn, p["anagrafica_id"], p["nuovo"]["carica"])
