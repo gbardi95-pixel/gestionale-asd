@@ -30,7 +30,7 @@ assert len(r) == 2 and r[0][1] == 40.0 and r[1] == ("10.01.001", 0.0, 40.0)
 at = nuovo(f, "pagina_prima_nota")
 saldi = {x.label: x.value for x in at.metric}
 print("saldi:", saldi)
-assert saldi["🏦 Banca"] == "€ -40.00"
+assert saldi["🏦 Banca"] == "€ -40,00"
 
 # dashboard: voci da fare
 c.execute("INSERT INTO anagrafiche (tipo, denominazione) VALUES ('FORNITORE', 'Ditta Prova')")
@@ -41,7 +41,7 @@ at = nuovo(f, "pagina_dashboard")
 assert not at.exception, at.exception
 testi = " ".join(m.value for m in at.markdown)
 print("da fare:", [t for t in testi.split("\n") if "spese da pagare" in t])
-assert "1 spese da pagare" in testi
+assert "1 spesa da pagare" in testi
 
 # modifica persona e collaboratore: partono vuote
 aid = c.execute("INSERT INTO anagrafiche (tipo, denominazione, codice_fiscale) VALUES ('SOCIO_CALCIATORE', 'Rossi Luca', 'RSSLCU12A01H501X')").lastrowid
