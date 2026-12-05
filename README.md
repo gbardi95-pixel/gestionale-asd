@@ -103,6 +103,7 @@ Il database Turso è remoto: ogni query costa 0,1–0,5 secondi e Streamlit ries
 
 - Le tabelle si creano in `init_db()` (`modules/db.py`) con `CREATE TABLE IF NOT EXISTS`; le colonne nuove con `ALTER TABLE ... ADD COLUMN` dentro `try/except` (se la colonna esiste già l'errore viene ignorato).
 - A ogni modifica della struttura incrementare `VERSIONE_SCHEMA_DB` in `app.py`: Streamlit Cloud aggiorna il codice senza riavviare il server e senza questo numero le migrazioni non vengono eseguite. La versione viene registrata nella tabella `impostazioni` (`versione_schema`): ai riavvii successivi, se coincide, `init_db()` non viene rieseguito e l'avvio è immediato.
+- Se cambiano i file in `modules/`, `app.py` li ricarica da sé alla prima apertura dopo la pubblicazione (`_ricarica_moduli_cambiati`): non serve riavviare l'app. Il riavvio resta utile se cambiano `requirements.txt` o `packages.txt` e l'app non si aggiorna da sola.
 
 ### Contenuti del repository
 

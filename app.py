@@ -1,11 +1,14 @@
 import base64
 import datetime
 import difflib
+import hashlib
 import hmac
+import importlib
 import io
 import json
 import os
 import re
+import sys
 import threading
 import time
 import urllib.parse
@@ -13,6 +16,34 @@ import warnings
 import pandas as pd
 import streamlit as st
 from contextlib import contextmanager
+from pathlib import Path
+
+
+def _ricarica_moduli_cambiati():
+    """Dopo una pubblicazione il server resta acceso: se in quel momento nessuno aveva l'app aperta,
+    Streamlit rilegge app.py ma tiene in memoria i vecchi file di modules/. Qui, se quei file sono
+    cambiati, si scartano insieme alle memorie costruite con il codice vecchio."""
+    impronta = hashlib.sha256()
+    for file in sorted((Path(__file__).resolve().parent / "modules").glob("*.py")):
+        impronta.update(file.name.encode() + file.read_bytes())
+    impronta = impronta.hexdigest()
+    # Il lucchetto e l'impronta stanno in sys, che sopravvive alle riesecuzioni di app.py
+    with sys.__dict__.setdefault("_gestionale_lucchetto", threading.Lock()):
+        precedente = getattr(sys, "_gestionale_impronta", None)
+        if precedente == impronta:
+            return
+        caricati = [nome for nome in list(sys.modules) if nome == "modules" or nome.startswith("modules.")]
+        if caricati or precedente:
+            for nome in caricati:
+                sys.modules.pop(nome, None)
+            importlib.invalidate_caches()
+            st.cache_data.clear()
+            st.cache_resource.clear()
+        sys._gestionale_impronta = impronta
+
+
+_ricarica_moduli_cambiati()  # deve stare prima degli import da modules
+
 from modules import backup, calendario, disciplina, distinte, esercizio, estratti, f24, fattura_xml, incarichi, lavoro_sportivo, libro_soci, preventivo, qualifiche, quote, rendiconto_pdf, ricevuta_pdf, scadenze, solleciti, sportbit, squadra, tesseramento, utenti
 from modules import cap as cap_comuni
 from modules.db import ERRORE_ESERCIZIO_CHIUSO, PIANO_DEI_CONTI_ASD, _turso_credentials, connessione_replica, get_connection, init_db, usa_turso, versione_schema_db
