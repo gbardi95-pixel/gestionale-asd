@@ -22,7 +22,7 @@ from modules.db import ERRORE_ESERCIZIO_CHIUSO, PIANO_DEI_CONTI_ASD, _turso_cred
 # ---------------------------------------------------------
 # Incrementare a ogni modifica dello schema del DB: forza init_db() (e le migrazioni)
 # anche quando Streamlit Cloud aggiorna il codice senza riavviare il server.
-VERSIONE_SCHEMA_DB = 23
+VERSIONE_SCHEMA_DB = 24
 
 @st.cache_resource(show_spinner="Avvio dell'app…")
 def _setup_database(versione_schema):
@@ -134,8 +134,8 @@ def _rientro_ricordato():
             utente = None
         else:
             valida = (segreto_imp == utenti.impronta(_segreto_utente(conn, uid))) and ACCESSI_PERSONALI
-            r = conn.execute("SELECT id, nome_utente, nome, ruolo, squadre, cambio_password FROM utenti WHERE id = ?", [int(uid)]).fetchone()
-            utente = {"id": r[0], "nome_utente": r[1], "nome": r[2], "ruolo": r[3], "squadre": utenti.squadre_da_testo(r[4]),
+            r = conn.execute("SELECT id, nome_utente, nome, ruolo, squadre, cambio_password, revisore FROM utenti WHERE id = ?", [int(uid)]).fetchone()
+            utente = {"id": r[0], "nome_utente": r[1], "nome": r[2], "ruolo": utenti.ruolo_letto(r[3], r[6]), "squadre": utenti.squadre_da_testo(r[4]),
                       "cambio_password": bool(r[5])} if r else None
             valida = valida and utente is not None
         if not valida:
@@ -217,12 +217,12 @@ def _verifica_accesso():
     utente = st.session_state.get("utente")
     if utente and ACCESSI_PERSONALI:
         # Ruolo, squadre e disattivazione decisi dall'amministratore valgono subito, anche a chi è già dentro
-        df_ut = leggi_df("SELECT nome, ruolo, squadre, attivo FROM utenti WHERE id = ?", [utente["id"]])
+        df_ut = leggi_df("SELECT nome, ruolo, squadre, attivo, revisore FROM utenti WHERE id = ?", [utente["id"]])
         if df_ut.empty or not int(df_ut["attivo"].iloc[0]):
             for chiave in ("autenticato", "utente"):
                 st.session_state.pop(chiave, None)
             st.rerun()
-        utente.update(nome=df_ut["nome"].iloc[0], ruolo=df_ut["ruolo"].iloc[0], squadre=utenti.squadre_da_testo(df_ut["squadre"].iloc[0]))
+        utente.update(nome=df_ut["nome"].iloc[0], ruolo=utenti.ruolo_letto(df_ut["ruolo"].iloc[0], df_ut["revisore"].iloc[0]), squadre=utenti.squadre_da_testo(df_ut["squadre"].iloc[0]))
         if utente.get("cambio_password"):
             st.title(f"⚽ {APP_TITLE}")
             st.subheader(f"Benvenuto, {utente['nome']}")
@@ -765,9 +765,10 @@ def dashboard_allenatore():
     cat = st.selectbox("Squadra", proprie, key="dash_all_squadra") if len(proprie) > 1 else proprie[0]
     oggi = datetime.date.today().isoformat()
     gioc = leggi_df(
-        "SELECT a.id, a.denominazione AS nome, c.scad FROM tesserati_calcio t JOIN anagrafiche a ON a.id = t.anagrafica_id "
-        "LEFT JOIN (SELECT anagrafica_id, MAX(data_scadenza) AS scad FROM certificati_medici GROUP BY anagrafica_id) c ON c.anagrafica_id = a.id "
-        "WHERE t.stato = 'ATTIVO' AND t.gioca = 1 AND t.categoria = ? ORDER BY a.denominazione", [cat])
+        "SELECT a.id, a.denominazione AS nome, c.data_scadenza AS scad, c.stato_idoneita AS idoneita FROM tesserati_calcio t "
+        "JOIN anagrafiche a ON a.id = t.anagrafica_id "
+        "LEFT JOIN certificati_medici c ON c.id = (SELECT id FROM certificati_medici WHERE anagrafica_id = a.id ORDER BY data_scadenza DESC, id DESC LIMIT 1) "
+        "WHERE t.stato = 'ATTIVO' AND t.gioca = 1 AND t.categoria IN (?, 'STAFF') ORDER BY a.denominazione", [cat])
     nomi = {int(r.id): r.nome for r in gioc.itertuples()}
     prossima = leggi_df("SELECT data, ora, avversario, squadra_casa, squadra_ospite FROM eventi_squadra WHERE tipo = 'PARTITA' AND categoria = ? AND data >= ? "
                         "ORDER BY data, id LIMIT 1", [cat, oggi])
@@ -787,6 +788,8 @@ def dashboard_allenatore():
             righe_cert.append((r.nome, "⛔ mancante", ""))
         elif str(r.scad) < oggi:
             righe_cert.append((r.nome, "⛔ scaduto", pd.to_datetime(r.scad).strftime("%d/%m/%Y")))
+        elif r.idoneita in ("NON_IDONEO", "IN_ATTESA"):
+            righe_cert.append((r.nome, f"⛔ {r.idoneita.replace('_', ' ').lower()}", pd.to_datetime(r.scad).strftime("%d/%m/%Y")))
         elif str(r.scad) < limite:
             righe_cert.append((r.nome, "⚠️ scade prima della partita", pd.to_datetime(r.scad).strftime("%d/%m/%Y")))
     if righe_cert:
@@ -852,6 +855,7 @@ def pagina_dashboard():
         dashboard_allenatore()
         return
     st.subheader("📊 Dashboard e scadenze")
+    con_persone = utenti.vede_persone(utente_corrente()["ruolo"])
 
     today = datetime.date.today().strftime("%Y-%m-%d")
     current_year = str(datetime.date.today().year)
@@ -936,19 +940,20 @@ def pagina_dashboard():
     amm_aperte = int(leggi_df("SELECT COUNT(*) AS n FROM provvedimenti_disciplinari WHERE tipo = 'AMMENDA' AND spesa_id IS NULL AND importo IS NOT NULL")["n"].iloc[0])
     if amm_aperte:
         da_fare.append(("convocazioni", f"⚖️ {amm_aperte} ammende da registrare come debito (scheda Disciplina)"))
-    if not df_cert_alert.empty:
+    if con_persone and not df_cert_alert.empty:
         da_fare.append(("soci", f"🚑 {len(df_cert_alert)} certificati medici mancanti, scaduti o in scadenza (elenco più sotto)"))
     senza_conv = leggi_df(
         "SELECT e.data, e.avversario FROM eventi_squadra e WHERE e.tipo = 'PARTITA' AND e.data BETWEEN ? AND ? "
         "AND NOT EXISTS (SELECT 1 FROM presenze_evento p WHERE p.evento_id = e.id AND p.stato = 'CONVOCATO') ORDER BY e.data LIMIT 1",
         [today, (datetime.date.today() + datetime.timedelta(days=14)).strftime("%Y-%m-%d")])
-    if not senza_conv.empty:
+    if con_persone and not senza_conv.empty:
         r_sc = senza_conv.iloc[0]
         da_fare.append(("convocazioni", f"📣 Partita del {pd.to_datetime(r_sc['data']).strftime('%d/%m/%Y')}"
                         + (f" contro {r_sc['avversario']}" if r_sc["avversario"] else "") + " senza convocazione"))
     st.markdown("### ✅ Da fare")
     if not da_fare:
-        st.success("Niente di urgente: nessuna spesa da pagare, ammenda da registrare o certificato da sistemare.")
+        st.success("Niente di urgente: nessuna spesa da pagare, ammenda da registrare"
+                   + (" o certificato da sistemare." if con_persone else "."))
     for url_df, testo_df in da_fare:
         c_testo, c_link = st.columns([4, 1])
         c_testo.markdown(testo_df)
@@ -982,8 +987,11 @@ def pagina_dashboard():
 
     st.divider()
     st.markdown("### 📊 Numeri principali")
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Anagrafiche Attive", int(num_tesserati), f"{int(num_giocatori)} giocano", delta_color="off")
+    if con_persone:
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Anagrafiche Attive", int(num_tesserati), f"{int(num_giocatori)} giocano", delta_color="off")
+    else:
+        k2, k3, k4 = st.columns(3)
     ini_dash, fin_dash, etich_dash = esercizio_corrente()
     df_tess_dash, df_vers_dash = dati_quote(ini_dash, fin_dash)
     da_incassare_dash = quote.situazione_quote(df_tess_dash, parametri_esercizio(etich_dash), df_vers_dash)["Da versare (€)"].clip(lower=0).sum()
@@ -993,6 +1001,8 @@ def pagina_dashboard():
     k4.metric("IVA 398 ancora da versare", f"€ {iva_50_versare:,.2f}",
               f"su € {debito_iva:,.2f} di IVA delle fatture non ancora chiusa con F24" if debito_iva > 0 else None, delta_color="off")
 
+    if not con_persone:
+        return
     st.divider()
     st.markdown("### 🚑 Certificati medici (solo tesserati che giocano)")
     st.caption("Chi non svolge attività sportiva (es. dirigenti che non giocano) non ha l'obbligo del certificato e non compare qui.")
@@ -1068,6 +1078,14 @@ def scheda_attiva(etichette, chiave):
     return scelta
 
 
+def avviso_presidente(conn, carica):
+    """Dopo aver segnato un Presidente: avviso (in coda al messaggio di salvataggio) se ne risulta già un altro."""
+    if carica != "Presidente":
+        return ""
+    testo = incarichi.avviso_presidenti([r[0] for r in conn.execute(incarichi.SQL_PRESIDENTI).fetchall()])
+    return f" ⚠️ {testo}" if testo else ""
+
+
 def scheda_storico_incarichi():
     """Archivio delle cariche nel consiglio direttivo, con le date: la carica in corso segue quella scritta nella scheda della persona."""
     st.markdown("#### 🏛️ Storico degli incarichi")
@@ -1078,7 +1096,18 @@ def scheda_storico_incarichi():
     if vista.empty:
         st.info("Nessun incarico registrato.")
     else:
-        st.dataframe(vista, width="stretch", hide_index=True)
+        # Due tabelle, perché su telefono tutto stia in larghezza: in carica oggi (basta il «Dal») e conclusi (periodo in una colonna sola)
+        aperti_vista = vista["Al"] == "in corso"
+        breve = lambda d: d[:6] + d[8:] if d[2:3] == "/" else d  # anno a due cifre
+        periodo = vista.assign(Periodo=[f"{breve(d)} – {breve(a)}" for d, a in zip(vista["Dal"], vista["Al"])])
+        for titolo, parte, colonne in (("**In carica**", periodo[aperti_vista], ["Incarico", "Persona", "Dal", "Note"]),
+                                       ("**Incarichi conclusi**", periodo[~aperti_vista], ["Incarico", "Persona", "Periodo", "Note"])):
+            if not parte.empty:
+                st.markdown(titolo)
+                st.dataframe(parte, width="stretch", hide_index=True, column_order=colonne)
+        doppio = incarichi.avviso_presidenti(leggi_df(incarichi.SQL_PRESIDENTI)["denominazione"].tolist())
+        if doppio:
+            st.warning(f"⚠️ {doppio}")
         st.download_button("📥 Scarica lo storico (.xlsx)", excel_da_fogli([("Storico incarichi", vista)], f"{NOME_SOCIETA} · Storico degli incarichi"),
                            file_name="storico_incarichi.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     if not utenti.puo_scrivere(utente_corrente()["ruolo"]):
@@ -1123,7 +1152,10 @@ def scheda_storico_incarichi():
         in_corso = data_di(r["al"]) is None
         with st.form(f"inc_correggi_{rid}"):
             m1, m2 = st.columns(2)
-            nuovo_dal = m1.date_input("Data di inizio (vuota = da completare)", value=data_di(r["dal"]), min_value=minima, format="DD/MM/YYYY", key=f"inc_dal_{rid}")
+            # value=None e valore messo a parte: solo così il campo si può svuotare
+            chiave_dal = f"inc_dal_{rid}_{qualifiche.testo(r['dal'])}"
+            st.session_state.setdefault(chiave_dal, data_di(r["dal"]))
+            nuovo_dal = m1.date_input("Data di inizio (vuota = da completare)", value=None, min_value=minima, format="DD/MM/YYYY", key=chiave_dal)
             nuovo_al = None if in_corso else m2.date_input("Data di fine", value=data_di(r["al"]), min_value=minima, format="DD/MM/YYYY", key=f"inc_al_{rid}")
             nuove_note = st.text_input("Note", value=qualifiche.testo(r["note"]), key=f"inc_note_{rid}")
             if st.form_submit_button("💾 Salva la correzione"):
@@ -1138,12 +1170,16 @@ def scheda_storico_incarichi():
                                         nuove_note.strip() or None, rid])
                     st.session_state["flash"] = "Storico corretto."
                     st.rerun()
-        if not in_corso and st.button("🗑️ Elimina la riga", key=f"inc_elimina_{rid}"):
-            with db_write() as w_conn:
-                w_conn.execute("DELETE FROM incarichi WHERE id = ?", [rid])
-            st.session_state.pop("inc_riga", None)
-            st.session_state["flash"] = "Riga eliminata dallo storico."
-            st.rerun()
+        if in_corso:
+            return
+        with st.popover("🗑️ Elimina la riga"):
+            st.markdown("La riga sparisce dallo storico e non si può recuperare.")
+            if st.button("Sì, elimina la riga", key=f"inc_elimina_{rid}", type="primary"):
+                with db_write() as w_conn:
+                    w_conn.execute("DELETE FROM incarichi WHERE id = ?", [rid])
+                st.session_state.pop("inc_riga", None)
+                st.session_state["flash"] = "Riga eliminata dallo storico."
+                st.rerun()
 
 
 def pagina_soci():
@@ -1301,6 +1337,7 @@ def pagina_soci():
                                      float(quota), int(gioca), int(socio_altrove)]
                                 )
                                 incarichi.registra_carica(w_conn, anag_id, carica)
+                                avviso_pres = avviso_presidente(w_conn, carica)
 
                                 if data_scad:
                                     w_conn.execute(
@@ -1309,7 +1346,7 @@ def pagina_soci():
                                         [int(anag_id), str(data_ril or ""), str(data_scad), str(medico).strip()]
                                     )
 
-                            st.session_state["flash"] = f"Anagrafica '{nome}' salvata con successo!"
+                            st.session_state["flash"] = f"Anagrafica '{nome}' salvata con successo!" + avviso_pres
                             st.rerun()
                         except Exception as ex:
                             st.error(f"Errore durante l'inserimento dell'anagrafica: {ex}")
@@ -1667,6 +1704,7 @@ def pagina_soci():
 
                                 if carica_cambiata:
                                     incarichi.registra_carica(w_conn, selected_anag_id, e_carica, e_carica_dal.isoformat())
+                                avviso_pres = avviso_presidente(w_conn, e_carica)
 
                                 if e_data_scad:
                                     if has_cert:
@@ -1683,7 +1721,10 @@ def pagina_soci():
                                             [int(selected_anag_id), str(e_data_ril or ""), str(e_data_scad), str(e_medico).strip()]
                                         )
 
-                            st.session_state["flash"] = f"Scheda di '{e_nome}' aggiornata con successo!" + (f" ⚠️ {avviso_cap}" if avviso_cap else "")
+                            avviso_data = (" ⚠️ La data in «Carica dal» non è stata usata perché la carica non è cambiata: per correggere la data di inizio "
+                                           "vai in «Storico incarichi»." if not carica_cambiata and e_carica_dal and e_carica_dal != datetime.date.today() else "")
+                            st.session_state["flash"] = (f"Scheda di '{e_nome}' aggiornata con successo!" + (f" ⚠️ {avviso_cap}" if avviso_cap else "")
+                                                         + avviso_data + avviso_pres)
                             st.rerun()
                         except Exception as ex_edit:
                             st.error(f"Errore durante l'aggiornamento della scheda: {ex_edit}")
@@ -2782,6 +2823,7 @@ def pagina_tesseramento():
     causale = "Quota Iscrizione e Frequenza Campionato" if socio_altrove else "Quota Associativa Annua"
     dettaglio = f"Anno {oggi.year}"
     num_ric = f"{prossimo_numero('ricevute_istituzionali', 'numero_ricevuta', 'data_emissione', str(oggi.year))}/{oggi.year}"
+    avviso_pres = ""
     try:
         quota_ric, erog_ric, num_erog = (dividi_incasso(aid, oggi, num_ric, causale, importo, False, not parametri_t.empty, da_versare)
                                          if incassa else (0.0, 0.0, None))
@@ -2798,6 +2840,7 @@ def pagina_tesseramento():
                     [int(aid), matricola.strip() or None, tipo_tessera, squadra, carica, ruolo_campo, ruolo_staff, str(oggi),
                      int(gioca), int(socio_altrove)])
                 incarichi.registra_carica(w_conn, aid, carica)
+                avviso_pres = avviso_presidente(w_conn, carica)
                 if data_scad:
                     w_conn.execute(
                         "INSERT INTO certificati_medici (anagrafica_id, tipo, data_rilascio, data_scadenza, medico_certificatore, stato_idoneita) "
@@ -2817,7 +2860,7 @@ def pagina_tesseramento():
         return
     parti = [f"{nome}: " + ("tesseramento salvato" if nuova else "dati aggiornati")]
     parti += [f"ricevuta n. {n} di {solleciti.euro(i)}" for _, n, _, i in ricevute]
-    st.session_state["esito_tesseramento"] = {"messaggio": ", ".join(parti) + ".", "ricevute": ricevute, "nome": nome,
+    st.session_state["esito_tesseramento"] = {"messaggio": ", ".join(parti) + "." + avviso_pres, "ricevute": ricevute, "nome": nome,
                                               "telefono": telefono, "email": email}
     st.rerun()
 
@@ -5036,14 +5079,21 @@ def importa_calendario(cat_sq):
 def compila_ruoli_campo(cat_sq, giocatori):
     """Ruolo in campo dei giocatori di una squadra: lo compila anche l'allenatore, che non apre la pagina Soci."""
     with st.expander("✏️ Compila i ruoli in campo"):
+        if st.checkbox("Mostra solo chi ha il ruolo da completare", key=f"ruoli_solo_{cat_sq}"):
+            giocatori = giocatori[[not qualifiche.testo(v) for v in giocatori["ruolo_campo"]]]
+            if giocatori.empty:
+                st.success("Tutti i ruoli sono compilati.")
+                return
+        elenco = list(giocatori.itertuples())
         with st.form(f"ruoli_campo_{cat_sq}"):
-            colonne = st.columns(3)
             scelti = {}
-            for n, r in enumerate(giocatori.itertuples()):
-                attuale = qualifiche.testo(r.ruolo_campo)
-                valori = [""] + qualifiche.RUOLI_CAMPO + ([attuale] if attuale and attuale not in qualifiche.RUOLI_CAMPO else [])
-                scelti[int(r.id)] = (attuale, colonne[n % 3].selectbox(r.denominazione, valori, index=valori.index(attuale),
-                                                                       format_func=lambda v: v or "da completare", key=f"ruolo_campo_{r.id}_{attuale}"))
+            # Una riga di colonne alla volta: su telefono le colonne si impilano e l'ordine alfabetico resta
+            for inizio in range(0, len(elenco), 3):
+                for colonna, r in zip(st.columns(3), elenco[inizio:inizio + 3]):
+                    attuale = qualifiche.testo(r.ruolo_campo)
+                    valori = [""] + qualifiche.RUOLI_CAMPO + ([attuale] if attuale and attuale not in qualifiche.RUOLI_CAMPO else [])
+                    scelti[int(r.id)] = (attuale, colonna.selectbox(r.denominazione, valori, index=valori.index(attuale),
+                                                                    format_func=lambda v: v or "da completare", key=f"ruolo_campo_{r.id}_{attuale}"))
             if st.form_submit_button("💾 Salva i ruoli", type="primary"):
                 cambiati = {aid: nuovo for aid, (prima, nuovo) in scelti.items() if nuovo != prima}
                 if not cambiati:
@@ -5093,12 +5143,13 @@ def pagina_squadra():
     if scheda_squadra == schede_squadra[4]:
         motivi_oggi = motivi_cert(datetime.date.today())
         st.dataframe(pd.DataFrame({
-            "Giocatore": gioc_cat["denominazione"], "Ruolo in campo": [qualifiche.testo(v) or "da completare" for v in gioc_cat["ruolo_campo"]],
-            "Telefono": gioc_cat["telefono"].fillna(""), "Email": gioc_cat["email"].fillna(""),
+            "Giocatore": gioc_cat["denominazione"],
             "Certificato medico": [f"🛑 {motivi_oggi[int(a)].removeprefix('certificato medico').lstrip(': ')}" if motivi_oggi[int(a)]
                                    else f"✅ valido fino al {pd.Timestamp(s).strftime('%d/%m/%Y')}" for a, s in zip(gioc_cat["id"], gioc_cat["scad"])],
+            "Ruolo in campo": [qualifiche.testo(v) or "da completare" for v in gioc_cat["ruolo_campo"]],
+            "Telefono": gioc_cat["telefono"].fillna(""), "Email": gioc_cat["email"].fillna(""),
             "Disciplina": [situazioni[int(a)][1] if int(a) in situazioni else "" for a in gioc_cat["id"]],
-        }), width="stretch", hide_index=True)
+        }), width="stretch", hide_index=True, column_config={"Giocatore": st.column_config.TextColumn(pinned=True)})
         st.caption(f"{len(gioc_cat)} giocatori attivi.")
         if utenti.puo_scrivere(utente_corrente()["ruolo"]) and nomi_sq:
             compila_ruoli_campo(cat_sq, gioc_cat)
@@ -5220,8 +5271,12 @@ def pagina_squadra():
             b1, b2 = st.columns([1, 1])
             b1.link_button("💬 Condividi su WhatsApp", "https://wa.me/?text=" + urllib.parse.quote(testo_cv),
                            help="Si apre WhatsApp: scegli il gruppo della squadra.")
-            if b2.button("🗑️ Elimina questa convocazione", key=f"sq_del_{ev_sel}"):
-                dal_calendario = valore_pulito(riga_ev["numero_gara"]) is not None
+            dal_calendario = valore_pulito(riga_ev["numero_gara"]) is not None
+            with b2.popover("🗑️ Elimina questa convocazione"):
+                st.markdown("Si cancella l'elenco dei convocati; la partita resta nel calendario." if dal_calendario
+                            else "Si cancellano la partita, i convocati e l'eventuale tabellino. Non si può recuperare.")
+                conferma = st.button("Sì, elimina la convocazione", key=f"sq_del_{ev_sel}", type="primary")
+            if conferma:
                 with db_write() as w_conn:
                     if dal_calendario:  # la partita resta nel calendario: si toglie solo l'elenco dei convocati
                         w_conn.execute("DELETE FROM presenze_evento WHERE evento_id = ?", [ev_sel])
@@ -5365,9 +5420,11 @@ def pagina_utenti():
             st.code(pw, language=None)
         conn_ut = get_ro_conn()  # sempre aggiornata: ultimo accesso e blocchi cambiano a ogni tentativo di accesso
         try:
-            df_ut = pd.read_sql_query("SELECT id, nome_utente, nome, ruolo, squadre, attivo, ultimo_accesso, bloccato_fino FROM utenti ORDER BY attivo DESC, nome", conn_ut)
+            df_ut = pd.read_sql_query("SELECT id, nome_utente, nome, ruolo, squadre, attivo, ultimo_accesso, bloccato_fino, revisore FROM utenti "
+                                      "ORDER BY attivo DESC, nome", conn_ut)
         finally:
             conn_ut.close()
+        df_ut["ruolo"] = [utenti.ruolo_letto(r, v) for r, v in zip(df_ut["ruolo"], df_ut["revisore"])]
         if df_ut.empty:
             st.info("Nessun utente ancora: crea il primo qui sotto (per te stesso, come amministratore).")
         else:
@@ -5402,8 +5459,8 @@ def pagina_utenti():
                     pw_nu = utenti.password_provvisoria()
                     try:
                         with db_write() as w_conn:
-                            w_conn.execute("INSERT INTO utenti (nome_utente, nome, ruolo, squadre, password_hash) VALUES (?, ?, ?, ?, ?)",
-                                           [utente_nu, nome_nu.strip(), ruolo_nu, ",".join(squadre_nu) if ruolo_nu == "ALLENATORE" else None,
+                            w_conn.execute("INSERT INTO utenti (nome_utente, nome, ruolo, revisore, squadre, password_hash) VALUES (?, ?, ?, ?, ?, ?)",
+                                           [utente_nu, nome_nu.strip(), *utenti.ruolo_da_salvare(ruolo_nu), ",".join(squadre_nu) if ruolo_nu == "ALLENATORE" else None,
                                             utenti.cifra_password(pw_nu)])
                         st.session_state["ut_password_nuova"] = (nome_nu.strip(), pw_nu)
                         st.rerun()
@@ -5431,8 +5488,8 @@ def pagina_utenti():
                         st.error("Scegli almeno una squadra per l'allenatore.")
                     else:
                         with db_write() as w_conn:
-                            w_conn.execute("UPDATE utenti SET ruolo = ?, squadre = ?, attivo = ?, tentativi_falliti = 0, bloccato_fino = NULL WHERE id = ?",
-                                           [ruolo_mod, ",".join(squadre_mod) if ruolo_mod == "ALLENATORE" else None, int(attivo_mod), uid])
+                            w_conn.execute("UPDATE utenti SET ruolo = ?, revisore = ?, squadre = ?, attivo = ?, tentativi_falliti = 0, bloccato_fino = NULL WHERE id = ?",
+                                           [*utenti.ruolo_da_salvare(ruolo_mod), ",".join(squadre_mod) if ruolo_mod == "ALLENATORE" else None, int(attivo_mod), uid])
                         st.session_state["flash"] = f"Utente {riga['nome']} aggiornato."
                         st.rerun()
             if st.button("🔑 Genera una nuova password provvisoria", key="ut_reset",

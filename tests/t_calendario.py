@@ -110,7 +110,7 @@ assert c.execute("SELECT COUNT(*) FROM presenze_evento WHERE stato = 'CONVOCATO'
 at = nuovo(f, "pagina_squadra")
 assert any("Convocazioni salvate" in m.value for m in at.markdown)
 # eliminando la convocazione la partita resta nel calendario
-bottone(at, "🗑️ Elimina questa convocazione").click().run()
+bottone(at, "Sì, elimina la convocazione").click().run()
 assert c.execute("SELECT COUNT(*) FROM eventi_squadra").fetchone()[0] == 3
 assert c.execute("SELECT COUNT(*) FROM presenze_evento").fetchone()[0] == 0
 print("convocazione dal calendario OK")

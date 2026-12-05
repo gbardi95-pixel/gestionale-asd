@@ -19,8 +19,8 @@ PAGINE = {"dashboard": "pagina_dashboard", "tesseramento": "pagina_tesseramento"
 c = db()
 squadra = c.execute("SELECT categoria FROM tesserati_calcio WHERE categoria IS NOT NULL LIMIT 1").fetchone()[0]
 for i, ruolo in enumerate(utenti.RUOLI, 1):
-    c.execute("INSERT INTO utenti (id, nome_utente, nome, ruolo, squadre, password_hash, cambio_password) VALUES (?, ?, ?, ?, ?, 'x', 0)",
-              [i, ruolo.lower(), f"Prova {ruolo}", ruolo, squadra if ruolo == "ALLENATORE" else None])
+    c.execute("INSERT INTO utenti (id, nome_utente, nome, ruolo, revisore, squadre, password_hash, cambio_password) VALUES (?, ?, ?, ?, ?, ?, 'x', 0)",
+              [i, ruolo.lower(), f"Prova {ruolo}", *utenti.ruolo_da_salvare(ruolo), squadra if ruolo == "ALLENATORE" else None])
 c.commit()
 
 def apri(ruolo, funzione, at=None):

@@ -99,12 +99,13 @@ def archivio():
 
 
 def tabella(at):
-    return [x for x in at.dataframe if "Incarico" in x.value.columns][0].value
+    import pandas as pd
+    return pd.concat([x.value for x in at.dataframe if "Incarico" in x.value.columns], ignore_index=True)
 
 
 # 7. La scheda «Storico incarichi» elenca prima quelli in corso, con le date leggibili
 t = tabella(archivio())
-assert list(t.columns) == ["Persona", "Incarico", "Dal", "Al", "Note"], list(t.columns)
+assert list(t.columns) == ["Persona", "Incarico", "Dal", "Al", "Note", "Periodo"], list(t.columns)
 assert t.iloc[0].tolist()[:4] == ["Carla Nuova", "Segretario", "da completare", "in corso"], t.iloc[0].tolist()
 assert ["Ada Presidente", "Presidente", "01/07/2024", "30/06/2026"] in [r[:4] for r in t.values.tolist()]
 
@@ -136,7 +137,7 @@ def riga(at, nome, incarico):
 # 9. Correzione della data di inizio di un incarico in corso: non si può eliminare né chiudere da qui
 at = riga(archivio(), "Carla Nuova", "Segretario")
 assert not [x for x in at.date_input if x.label.startswith("Data di fine")]
-assert not [b for b in at.button if b.label.startswith("🗑️ Elimina la riga")]
+assert not [b for b in at.button if b.label.startswith("Sì, elimina la riga")]
 campo(at.date_input, "Data di inizio").set_value(datetime.date(2026, 6, 30))
 [x for x in at.text_input if x.label == "Note"][0].input("verbale di prova")
 bottone(at, "💾 Salva la correzione").click().run()
@@ -145,7 +146,7 @@ assert c.execute("SELECT dal, al, note FROM incarichi WHERE anagrafica_id = ?", 
 
 # 10. Un incarico concluso sbagliato si può eliminare
 at = riga(archivio(), "Bruno Semplice", "Tesoriere")
-bottone(at, "🗑️ Elimina la riga").click().run()
+bottone(at, "Sì, elimina la riga").click().run()
 assert not at.exception, at.exception
 assert storico(bruno) == []
 print("scheda storico OK")

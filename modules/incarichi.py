@@ -12,8 +12,23 @@ SQL_PRIMO_RIEMPIMENTO = ("INSERT INTO incarichi (anagrafica_id, carica) SELECT a
 SQL_ELENCO = """
     SELECT i.id, i.anagrafica_id, a.denominazione AS persona, i.carica, i.dal, i.al, i.note
     FROM incarichi i JOIN anagrafiche a ON a.id = i.anagrafica_id
-    ORDER BY (i.al IS NOT NULL), i.al DESC, a.denominazione, i.dal
+    ORDER BY (i.al IS NOT NULL), i.al DESC,
+             CASE i.carica WHEN 'Presidente' THEN 0 WHEN 'Vicepresidente' THEN 1 WHEN 'Segretario' THEN 2 WHEN 'Tesoriere' THEN 3 ELSE 4 END,
+             a.denominazione, i.dal
 """
+
+SQL_PRESIDENTI = """
+    SELECT a.denominazione FROM anagrafiche a
+    WHERE EXISTS (SELECT 1 FROM incarichi i WHERE i.anagrafica_id = a.id AND i.carica = 'Presidente' AND i.al IS NULL)
+    ORDER BY a.denominazione
+"""
+
+
+def avviso_presidenti(nomi):
+    """Messaggio se risulta più di un Presidente in carica, altrimenti None (nomi = risultato di SQL_PRESIDENTI)."""
+    if len(nomi) < 2:
+        return None
+    return f"Risultano {len(nomi)} Presidenti in carica: {', '.join(nomi)}. Se qualcuno ha lasciato, cambia la carica nella sua scheda."
 
 
 def registra_carica(conn, anagrafica_id, carica, data=None):

@@ -9,7 +9,8 @@ RUOLI = {
     "ADMIN": "Amministratore",
     "SEGRETERIA": "Segreteria / Tesoriere",
     "ALLENATORE": "Allenatore / Dirigente di squadra",
-    "CONSULTAZIONE": "Consigliere / Revisore (sola lettura)",
+    "CONSULTAZIONE": "Consigliere (sola lettura)",
+    "REVISORE": "Revisore (solo contabilità e fisco)",
 }
 
 # Pagine (url_path del menu) che ogni ruolo vede; None = tutte
@@ -19,6 +20,7 @@ PAGINE_RUOLO = {
                    "prima-nota", "preventivo", "parametri", "piano-dei-conti", "backup"},
     "ALLENATORE": {"dashboard", "account", "convocazioni", "distinte"},
     "CONSULTAZIONE": {"dashboard", "account", "prima-nota", "preventivo"},
+    "REVISORE": {"dashboard", "account", "prima-nota", "preventivo"},
 }
 PAGINA_INIZIALE = {}  # tutti i ruoli partono dalla dashboard (quella dell'allenatore è ridotta)
 
@@ -40,6 +42,21 @@ def puo_scrivere(ruolo):
 def limita_squadre(ruolo):
     """Solo gli allenatori vedono soltanto le proprie squadre."""
     return ruolo == "ALLENATORE"
+
+
+def vede_persone(ruolo):
+    """Il revisore vede solo la parte contabile e fiscale: niente elenchi di tesserati, certificati medici o messaggi."""
+    return ruolo != "REVISORE"
+
+
+# Nel database il revisore è un profilo in sola lettura con il segno «revisore»: il vincolo sui ruoli della tabella resta com'era
+def ruolo_letto(ruolo, revisore):
+    return "REVISORE" if ruolo == "CONSULTAZIONE" and revisore else ruolo
+
+
+def ruolo_da_salvare(ruolo):
+    """(ruolo, revisore) da scrivere nella tabella utenti."""
+    return ("CONSULTAZIONE", 1) if ruolo == "REVISORE" else (ruolo, 0)
 
 
 def squadre_da_testo(testo):
@@ -107,12 +124,12 @@ def verifica_accesso(conn, nome_utente, password, adesso=None):
     """
     adesso = adesso or _adesso()
     riga = conn.execute(
-        "SELECT id, nome_utente, nome, ruolo, squadre, attivo, password_hash, tentativi_falliti, bloccato_fino, cambio_password "
+        "SELECT id, nome_utente, nome, ruolo, squadre, attivo, password_hash, tentativi_falliti, bloccato_fino, cambio_password, revisore "
         "FROM utenti WHERE nome_utente = ?", [nome_utente.strip().lower()]).fetchone()
     errore = "Nome utente o password errati."
     if riga is None:
         return None, errore
-    uid, nu, nome, ruolo, squadre, attivo, hash_pw, tentativi, bloccato_fino, cambio = riga
+    uid, nu, nome, ruolo, squadre, attivo, hash_pw, tentativi, bloccato_fino, cambio, revisore = riga
     if not attivo:
         return None, errore
     if bloccato_fino and str(bloccato_fino) > adesso.isoformat(sep=" "):
@@ -127,7 +144,7 @@ def verifica_accesso(conn, nome_utente, password, adesso=None):
         return None, errore
     conn.execute("UPDATE utenti SET tentativi_falliti = 0, bloccato_fino = NULL, ultimo_accesso = ? WHERE id = ?",
                  [adesso.isoformat(sep=" "), uid])
-    return {"id": uid, "nome_utente": nu, "nome": nome, "ruolo": ruolo, "squadre": squadre_da_testo(squadre),
+    return {"id": uid, "nome_utente": nu, "nome": nome, "ruolo": ruolo_letto(ruolo, revisore), "squadre": squadre_da_testo(squadre),
             "cambio_password": bool(cambio)}, None
 
 
