@@ -3,7 +3,9 @@ import os, shutil, sqlite3, sys
 import tempfile
 AQUI = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(AQUI)
-SCR = os.path.join(tempfile.gettempdir(), "prove_gestionale")
+import hashlib
+# Una cartella di prova per ogni copia del progetto: sessioni diverse non si pestano i piedi.
+SCR = os.path.join(tempfile.gettempdir(), "prove_gestionale_" + hashlib.md5(SRC.lower().encode()).hexdigest()[:8])
 os.makedirs(SCR, exist_ok=True)
 sys.path.insert(0, AQUI)
 
