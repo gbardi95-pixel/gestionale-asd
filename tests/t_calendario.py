@@ -57,10 +57,12 @@ print("lettura calendario OK")
 
 from base_test import prepara, nuovo, db, bottone, campo
 f = prepara("t_calendario")
-s = open(f, encoding="utf-8").read()
+# la pagina Convocazioni sta in modules/pagine/squadra.py
+pagina_file = os.path.join(os.path.dirname(f), "modules", "pagine", "squadra.py")
+s = open(pagina_file, encoding="utf-8").read()
 vecchio = 'file = st.file_uploader("File Excel del calendario", type=["xlsx"], key="cal_xlsx")'
 assert vecchio in s
-open(f, "w", encoding="utf-8").write(s.replace(vecchio, f'file = type("F", (), {{"getvalue": lambda self: open(r"{percorso}", "rb").read()}})()'))
+open(pagina_file, "w", encoding="utf-8").write(s.replace(vecchio, f'file = type("F", (), {{"getvalue": lambda self: open(r"{percorso}", "rb").read()}})()'))
 nuovo(f, "pagina_dashboard")
 c = db()
 ids = {}

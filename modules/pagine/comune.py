@@ -16,6 +16,7 @@ from modules.db import ERRORE_ESERCIZIO_CHIUSO, connessione_replica, get_connect
 VERSIONE_SCHEMA_DB = None
 ENTE_TESSERAMENTO = ""
 NOME_SOCIETA = ""
+SPORTBIT_URL = ""
 ACCESSI_PERSONALI = False
 
 

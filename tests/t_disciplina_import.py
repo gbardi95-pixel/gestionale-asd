@@ -30,10 +30,12 @@ def scrivi_pdf(righe):
 scrivi_pdf(RIGHE)
 
 f = prepara("t_disciplina_import")
-s = open(f, encoding="utf-8").read()
+# la pagina Convocazioni sta in modules/pagine/squadra.py
+pagina_file = os.path.join(os.path.dirname(f), "modules", "pagine", "squadra.py")
+s = open(pagina_file, encoding="utf-8").read()
 vecchio = 'file = st.file_uploader("Comunicato (PDF)", type="pdf", key="disc_pdf")'
 assert vecchio in s
-open(f, "w", encoding="utf-8").write(s.replace(vecchio, f'file = type("F", (), {{"getvalue": lambda self: open(r"{percorso}", "rb").read()}})()'))
+open(pagina_file, "w", encoding="utf-8").write(s.replace(vecchio, f'file = type("F", (), {{"getvalue": lambda self: open(r"{percorso}", "rb").read()}})()'))
 at = nuovo(f, "pagina_dashboard")
 c = db()
 ids = {}
