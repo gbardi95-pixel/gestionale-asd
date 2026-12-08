@@ -36,3 +36,6 @@ output/
 
 # Registri dei comandi
 *.log
+
+# Stato dei lavori (contiene nomi): solo locale
+STATO.md
