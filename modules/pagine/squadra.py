@@ -1,5 +1,6 @@
 """Pagina «Convocazioni e presenze»."""
 from modules.pagine import comune
+from modules.pagine.comune import tabella
 import datetime
 import difflib
 import urllib.parse
@@ -303,7 +304,7 @@ def scheda_disciplina(con_contabilita):
             if pd.notna(i):
                 parti.append(solleciti.euro(float(i)) + (" · debito registrato" if pd.notna(s) else " · da registrare"))
             return " · ".join(parti)
-        st.dataframe(pd.DataFrame({
+        tabella(pd.DataFrame({
             "Comunicato": [f"n. {n} del {pd.to_datetime(d).strftime('%d/%m/%Y')}" for n, d in zip(df_reg["numero"], df_reg["data"])],
             "Persona": df_reg["persona"].where(df_reg["tipo"] != "AMMENDA", "Società"), "Provvedimento": df_reg["tipo"].map(disciplina.TIPI),
             "Dettaglio": [dettaglio(*x) for x in zip(df_reg["giornate"], df_reg["fino_al"], df_reg["importo"], df_reg["spesa_id"], df_reg["tipo"])]}),
@@ -325,9 +326,9 @@ def importa_calendario(cat_sq):
             st.error(str(ex_cal))
             return
         st.markdown(f"**{dati['squadra']}** · {dati['competizione']} · {len(dati['partite'])} partite")
-        st.dataframe(pd.DataFrame({
+        tabella(pd.DataFrame({
             "Giornata": [p["giornata"] for p in dati["partite"]],
-            "Data": [pd.to_datetime(p["data"]).strftime("%d/%m/%Y") for p in dati["partite"]], "Ora": [p["ora"] for p in dati["partite"]],
+            "Data": [pd.to_datetime(p["data"]).date() for p in dati["partite"]], "Ora": [p["ora"] for p in dati["partite"]],
             "Partita": [f"{p['casa']} - {p['ospite']}" for p in dati["partite"]], "Campo": [p["campo"] for p in dati["partite"]]}),
             width="stretch", hide_index=True)
         if st.button("💾 Registra le partite nella squadra", key="cal_registra", type="primary"):
@@ -445,7 +446,7 @@ def pagina_squadra():
 
     if scheda_squadra == schede_squadra[4]:
         motivi_oggi = motivi_cert(datetime.date.today())
-        st.dataframe(pd.DataFrame({
+        tabella(pd.DataFrame({
             "Giocatore": gioc_cat["denominazione"],
             "Certificato medico": [f"🛑 {motivi_oggi[int(a)].removeprefix('certificato medico').lstrip(': ')}" if motivi_oggi[int(a)]
                                    else f"✅ valido fino al {pd.Timestamp(s).strftime('%d/%m/%Y')}" for a, s in zip(gioc_cat["id"], gioc_cat["scad"])],
@@ -656,4 +657,4 @@ def pagina_squadra():
             "WHERE p.anagrafica_id IS NOT NULL AND c.data BETWEEN ? AND ?", [str(ini_sq), str(fin_sq)])
         st.caption(f"Stagione sportiva {etich_sq} (1/7-30/6): {int(n_all_sq)} allenamenti registrati. Reti, assist, minuti e cartellini vengono dal tabellino "
                    "delle partite; le squalifiche dai comunicati importati.")
-        st.dataframe(disciplina.statistiche(nomi_sq, df_pr, df_dist, df_tabs, df_disc), width="stretch", hide_index=True)
+        tabella(disciplina.statistiche(nomi_sq, df_pr, df_dist, df_tabs, df_disc), width="stretch", hide_index=True)

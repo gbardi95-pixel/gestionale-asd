@@ -1,7 +1,7 @@
 """Pagina «Sponsor e pubblicità»."""
 import streamlit as st
 from modules import esercizio, solleciti
-from modules.pagine.comune import (db_write, get_ro_conn, leggi_df, get_conto_id, prossimo_numero, controlla_numero_documento,
+from modules.pagine.comune import (tabella, db_write, get_ro_conn, leggi_df, get_conto_id, prossimo_numero, controlla_numero_documento,
     post_journal, esercizio_corrente, crediti_residui, registra_fattura_sponsor, importa_fatture_elettroniche)
 
 # ---------------------------------------------------------
@@ -84,7 +84,7 @@ def pagina_sponsor():
                        "i crediti verso sponsor degli anni precedenti non sono conteggiati.")
         df_res_sp = crediti_residui(etich_ec, ini_ec, fin_ec, "SPONSOR")
         if not df_res_sp.empty:
-            st.dataframe(df_res_sp.rename(columns={"denominazione": "Sponsor", "iniziale": "Credito di apertura (€)", "addebitato": "Fatturato (€)",
+            tabella(df_res_sp.rename(columns={"denominazione": "Sponsor", "iniziale": "Credito di apertura (€)", "addebitato": "Fatturato (€)",
                                                    "incassato": "Incassato (€)", "residuo": "Da incassare (€)"}).drop(columns=["anagrafica_id"]),
                          width="stretch", hide_index=True)
             st.caption(f"Esercizio {etich_ec}: credito di apertura + fatture emesse nell'esercizio − incassi registrati.")
@@ -125,4 +125,4 @@ def pagina_sponsor():
         JOIN anagrafiche s ON f.sponsor_id = s.id
         ORDER BY f.id DESC
         """)
-    st.dataframe(df_reg398, width="stretch")
+    tabella(df_reg398, width="stretch")

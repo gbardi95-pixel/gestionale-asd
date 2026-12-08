@@ -1,5 +1,6 @@
 """Pagina «Preventivo e consuntivo»."""
 from modules.pagine import comune
+from modules.pagine.comune import tabella
 import datetime
 import pandas as pd
 import streamlit as st
@@ -100,7 +101,7 @@ def pagina_preventivo():
             trascorso = (oggi_pv - ini_pv).days + 1
             durata = (fin_pv - ini_pv).days + 1
             st.caption(f"Trascorso il {trascorso / durata * 100:.0f}% dell'esercizio: è normale che il consuntivo sia ancora più basso del preventivo.")
-        st.dataframe(df_conf, width="stretch", hide_index=True)
+        tabella(df_conf, width="stretch", hide_index=True)
         if not df_conf.empty:
             file_pv = excel_da_fogli([("Preventivo e consuntivo", df_conf)],
                                      f"Preventivo e consuntivo {comune.NOME_SOCIETA} - esercizio {es_pv}".replace("  ", " "))

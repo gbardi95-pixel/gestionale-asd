@@ -1,5 +1,6 @@
 """Pagina «Utenti e registro»."""
 from modules.pagine import comune
+from modules.pagine.comune import tabella
 import datetime
 import pandas as pd
 import streamlit as st
@@ -20,8 +21,8 @@ def registro_attivita():
     chi = r3.selectbox("Utente", ["Tutti"] + sorted(df_reg["utente"].unique()), key="reg_chi")
     if chi != "Tutti":
         df_reg = df_reg[df_reg["utente"] == chi]
-    df_reg["quando"] = pd.to_datetime(df_reg["quando"], errors="coerce").dt.strftime("%d/%m/%Y %H:%M")
-    st.dataframe(df_reg.rename(columns={"quando": "Quando", "utente": "Utente", "pagina": "Pagina", "azione": "Cosa"}),
+    df_reg["quando"] = pd.to_datetime(df_reg["quando"], errors="coerce")
+    tabella(df_reg.rename(columns={"quando": "Quando", "utente": "Utente", "pagina": "Pagina", "azione": "Cosa"}),
                  width="stretch", hide_index=True)
     st.caption(f"{len(df_reg)} righe (al massimo le ultime 2000 del periodo).")
 
@@ -62,7 +63,7 @@ def pagina_utenti():
                 "Attivo": df_ut["attivo"].map({1: "Sì", 0: "No"}),
                 "Ultimo accesso": pd.to_datetime(df_ut["ultimo_accesso"], errors="coerce").dt.strftime("%d/%m/%Y %H:%M").fillna("mai"),
             })
-            st.dataframe(vista_ut, width="stretch", hide_index=True)
+            tabella(vista_ut, width="stretch", hide_index=True)
 
         with st.form("nuovo_utente", clear_on_submit=True):
             st.markdown("**➕ Nuovo utente**")

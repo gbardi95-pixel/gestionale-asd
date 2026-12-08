@@ -1,5 +1,6 @@
 """Pagina «Soci, atleti e dirigenti»."""
 from modules.pagine import comune
+from modules.pagine.comune import tabella
 import datetime
 import pandas as pd
 import streamlit as st
@@ -54,7 +55,7 @@ def scheda_storico_incarichi():
                                        ("**Incarichi conclusi**", periodo[~aperti_vista], ["Incarico", "Persona", "Periodo", "Note"])):
             if not parte.empty:
                 st.markdown(titolo)
-                st.dataframe(parte, width="stretch", hide_index=True, column_order=colonne)
+                tabella(parte, width="stretch", hide_index=True, column_order=colonne)
         doppio = incarichi.avviso_presidenti(leggi_df(incarichi.SQL_PRESIDENTI)["denominazione"].tolist())
         if doppio:
             st.warning(f"⚠️ {doppio}")
@@ -188,9 +189,10 @@ def pagina_soci():
         df_anag_view["Certificato fino al"] = df_anag_view["Certificato fino al"].map(
             lambda d: "⛔ mancante" if d == "MANCANTE" else (pd.to_datetime(d, errors="coerce").strftime("%d/%m/%Y") if d else ""))
         df_anag_view["Quota Personalizzata (€)"] = df_anag_view["Quota Personalizzata (€)"].map(lambda q: q if q else None)
+        df_anag_view["Stato"] = df_anag_view["Stato"].map(lambda s: str(s).capitalize() if s else s)
         tutte_col = st.toggle("Mostra tutte le colonne (tessera, documento, quota personalizzata…)", key="soci_tutte")
         colonne_base = ["Nome", "Squadra", "Carica", "Ruolo in campo", "Ruolo staff", "Telefono", "Gioca", "Certificato fino al", "Socio", "Stato"]
-        st.dataframe((df_anag_view if tutte_col else df_anag_view[colonne_base]).astype(object).where(lambda d: d.notna(), ""),
+        tabella((df_anag_view if tutte_col else df_anag_view[colonne_base]).astype(object).where(lambda d: d.notna(), ""),
                      width="stretch", hide_index=True)
         st.caption(f"{len(df_anag_view)} persone. Per modificare una scheda usa «✏️ Modifica / Elimina Scheda».")
 
@@ -345,7 +347,7 @@ def pagina_soci():
                         inattivare_ids = [etichette[s] for s in scelti]
 
                     st.markdown("**Anteprima delle modifiche**")
-                    st.dataframe(tesseramento.descrivi_piano(piano, opzioni), width="stretch", hide_index=True)
+                    tabella(tesseramento.descrivi_piano(piano, opzioni), width="stretch", hide_index=True)
 
                     n = tesseramento.conta_azioni(piano, opzioni, inattivare_ids)
                     st.info(
@@ -395,7 +397,7 @@ def pagina_soci():
                 try:
                     df_import = pd.read_excel(uploaded_excel)
                     st.write("📋 **Anteprima dei dati rilevati nel file:**")
-                    st.dataframe(df_import.head(10), width="stretch")
+                    tabella(df_import.head(10), width="stretch")
 
                     if st.button("🚀 Conferma Importazione Dati nel Database"):
                         count = 0
@@ -732,7 +734,7 @@ def pagina_soci():
         l1.metric("Soci nell'esercizio", len(df_libro))
         l2.metric("Usciti nell'esercizio", int((df_libro["Data di uscita"] != "").sum()))
         l3.metric("Senza data di ammissione", int((df_libro["Data di ammissione"] == "da completare").sum()))
-        st.dataframe(df_libro, width="stretch", hide_index=True)
+        tabella(df_libro, width="stretch", hide_index=True)
         senza_uscita = leggi_df(libro_soci.SQL_SOCI + " AND t.stato = 'INATTIVO' AND t.data_uscita IS NULL ORDER BY a.denominazione")
         if not senza_uscita.empty:
             st.warning(f"{len(senza_uscita)} soci INATTIVI senza data di uscita non compaiono nel libro: indicala nella loro scheda. "

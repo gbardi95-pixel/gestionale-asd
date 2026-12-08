@@ -1,5 +1,6 @@
 """Pagina «Collaboratori e rimborsi»."""
 from modules.pagine import comune
+from modules.pagine.comune import tabella
 import datetime
 import pandas as pd
 import streamlit as st
@@ -25,7 +26,7 @@ def pagina_lavoro_sportivo():
 
     if scheda_collab == schede_collab[0]:
         if not df_staff.empty:
-            st.dataframe(pd.DataFrame({
+            tabella(pd.DataFrame({
                 "Collaboratore": df_staff["denominazione"], "Codice fiscale": df_staff["codice_fiscale"], "Mansione": df_staff["mansione"],
                 "Contratto": df_staff["tipo_contratto"].map(lambda t: ls.CONTRATTI.get(t, t)),
                 "Compenso pattuito (€)": df_staff["compenso_pattuito"],
@@ -190,7 +191,7 @@ def pagina_lavoro_sportivo():
                 "ORDER BY c.data_erogazione DESC, c.id DESC LIMIT 100")
             if not df_ultimi.empty:
                 st.markdown("**Ultimi compensi registrati**")
-                st.dataframe(df_ultimi, width="stretch", hide_index=True)
+                tabella(df_ultimi, width="stretch", hide_index=True)
 
             # Ritenute e contributi trattenuti o dovuti, da versare con F24
             saldi_rit = saldi_conti_prima_del(datetime.date.today() + datetime.timedelta(days=1))
@@ -250,7 +251,7 @@ def pagina_lavoro_sportivo():
             t3.metric("Ritenute IRPEF", solleciti.euro(df_riep['Ritenute IRPEF (€)'].sum()))
             t4.metric("Netto pagato", solleciti.euro(df_riep['Netto (€)'].sum()))
             t5.metric("INPS a carico società", solleciti.euro(df_riep['INPS a carico società (stima €)'].sum()))
-            st.dataframe(df_riep, width="stretch", hide_index=True)
+            tabella(df_riep, width="stretch", hide_index=True)
             df_det = leggi_df(
                 "SELECT a.denominazione AS Collaboratore, c.data_erogazione AS Data, c.causale AS Causale, c.importo_lordo AS 'Lordo (€)', "
                 "c.ritenuta_inps AS 'Ritenuta INPS (€)', c.ritenuta_irpef AS 'Ritenuta IRPEF (€)', c.importo_netto AS 'Netto (€)' "

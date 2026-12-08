@@ -1,7 +1,7 @@
 """Pagina «Piano dei conti»."""
 import streamlit as st
 from modules.db import PIANO_DEI_CONTI_ASD
-from modules.pagine.comune import (db_write, leggi_df)
+from modules.pagine.comune import (tabella, db_write, leggi_df)
 
 # ---------------------------------------------------------
 # 8. PIANO DEI CONTI ASD
@@ -26,4 +26,5 @@ def pagina_piano_conti():
             st.error(f"Errore durante il ripopolamento del Piano dei Conti: {ex_pdc}")
 
     df_pdc = leggi_df("SELECT codice, nome, tipo, livello FROM piano_dei_conti ORDER BY codice")
-    st.dataframe(df_pdc, width="stretch")
+    df_pdc["tipo"] = df_pdc["tipo"].map(lambda s: str(s).replace("_", " ").capitalize() if s else s)
+    tabella(df_pdc.rename(columns={"codice": "Codice", "nome": "Nome", "tipo": "Tipo", "livello": "Livello"}))

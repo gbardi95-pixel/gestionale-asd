@@ -1,5 +1,6 @@
 """Pagina «Ricevute e quote»."""
 from modules.pagine import comune
+from modules.pagine.comune import tabella
 import pandas as pd
 import streamlit as st
 from modules import qualifiche, quote, solleciti
@@ -156,13 +157,13 @@ def pagina_ricevute():
     da_pagare = df_sit_ric[df_sit_ric["Da versare (€)"] > 0]
     if not da_pagare.empty:
         with st.expander(f"📋 Quote della stagione {etich_ec} ancora da versare: {len(da_pagare)} persone, {solleciti.euro(da_pagare['Da versare (€)'].sum())}"):
-            st.dataframe(da_pagare.drop(columns=["anagrafica_id"]), width="stretch", hide_index=True)
+            tabella(da_pagare.drop(columns=["anagrafica_id"]), width="stretch", hide_index=True)
             st.caption("Importi dai Parametri Stagione (o dalla quota personalizzata della persona), meno le ricevute emesse nell'esercizio.")
     df_res_soci = crediti_residui(etich_ec, ini_ec, fin_ec, "SOCIO")
     if not df_res_soci.empty:
         with st.expander(f"💰 Quote degli esercizi precedenti da incassare (esercizio {etich_ec}): {solleciti.euro(df_res_soci['residuo'].clip(lower=0).sum())}"):
             st.caption("Crediti inseriti nell'apertura dell'esercizio, meno le ricevute emesse come «incasso di una quota degli esercizi precedenti».")
-            st.dataframe(df_res_soci.rename(columns={"denominazione": "Socio", "iniziale": "Credito iniziale (€)", "incassato": "Incassato (€)",
+            tabella(df_res_soci.rename(columns={"denominazione": "Socio", "iniziale": "Credito iniziale (€)", "incassato": "Incassato (€)",
                                                      "residuo": "Da incassare (€)"}).drop(columns=["anagrafica_id", "addebitato"]),
                          width="stretch", hide_index=True)
 
@@ -181,7 +182,7 @@ def pagina_ricevute():
     vista_ric["Data"] = pd.to_datetime(vista_ric["Data"], errors="coerce")  # resta una data: la colonna si ordina bene
     vista_ric["Pagato da"] = vista_ric["Pagato da"].fillna("")
     vista_ric["Pagamento"] = [PAGAMENTI.get(p, qualifiche.testo(p)) for p in vista_ric["Pagamento"]]
-    st.dataframe(vista_ric, width="stretch", hide_index=True, column_config={"Data": st.column_config.DateColumn(format="DD/MM/YYYY")})
+    tabella(vista_ric, width="stretch", hide_index=True, column_config={"Data": st.column_config.DateColumn(format="DD/MM/YYYY")})
     if not df_ric.empty:
         etichette_ric = {f"N. {r['N. Ricevuta']} · {r['Socio']} · {solleciti.euro(float(r['Importo (€)']))}": int(r["id"]) for _, r in df_ric.iterrows()}
         scelta_ric = st.selectbox("Ricevuta da stampare o inviare", list(etichette_ric), key="ric_pdf_sel")

@@ -1,5 +1,6 @@
 """Pagina «Prima nota e rendiconto»."""
 from modules.pagine import comune
+from modules.pagine.comune import tabella
 import datetime
 import pandas as pd
 import streamlit as st
@@ -279,14 +280,14 @@ def apertura_in_lettura(es_sel, apertura_es):
     movimento = apertura_es["movimento_id"].iloc[0]
     if pd.notna(movimento):
         st.markdown("##### Scrittura di apertura")
-        st.dataframe(leggi_df("SELECT p.codice || ' - ' || p.nome AS 'Conto', r.descrizione AS 'Descrizione', r.dare AS 'Dare (€)', r.avere AS 'Avere (€)' "
+        tabella(leggi_df("SELECT p.codice || ' - ' || p.nome AS 'Conto', r.descrizione AS 'Descrizione', r.dare AS 'Dare (€)', r.avere AS 'Avere (€)' "
                               "FROM righe_prima_nota r JOIN piano_dei_conti p ON p.id = r.sottoconto_id WHERE r.movimento_id = ? ORDER BY r.id", [int(movimento)]),
                      width="stretch", hide_index=True)
     crediti = leggi_df("SELECT a.denominazione AS 'Chi deve ancora pagare', c.importo AS 'Importo (€)', COALESCE(c.descrizione, '') AS 'Descrizione' "
                        "FROM crediti_apertura c JOIN anagrafiche a ON a.id = c.anagrafica_id WHERE c.esercizio = ? ORDER BY a.denominazione", [es_sel])
     if not crediti.empty:
         st.markdown("##### Crediti ancora da incassare all'apertura")
-        st.dataframe(crediti, width="stretch", hide_index=True, column_config={"Importo (€)": st.column_config.NumberColumn(format="%.2f")})
+        tabella(crediti, width="stretch", hide_index=True)
 
 
 def pagina_prima_nota():
@@ -343,11 +344,11 @@ def pagina_prima_nota():
         vista_pn = st.segmented_control("Vista del giornale", ["Una riga per registrazione", "Partita doppia (dare e avere)"],
                                         default="Una riga per registrazione", key="pn_vista") or "Una riga per registrazione"
         if vista_pn.startswith("Partita") or df_pn.empty:
-            st.dataframe(df_pn, width="stretch", hide_index=True)
+            tabella(df_pn, width="stretch", hide_index=True)
         else:
             conti_lato = lambda g, col: " + ".join(g.loc[g[col] > 0, "Sottoconto"].str.split(" - ", n=1).str[-1])
-            st.dataframe(pd.DataFrame([{
-                "N° reg.": n, "Data": pd.to_datetime(g["Data"].iloc[0], errors="coerce").strftime("%d/%m/%Y"), "Doc": g["Doc"].iloc[0],
+            tabella(pd.DataFrame([{
+                "N° reg.": n, "Data": pd.to_datetime(g["Data"].iloc[0], errors="coerce").date(), "Doc": g["Doc"].iloc[0],
                 "Causale": g["Causale"].iloc[0], "Spesa collegata": g["Spesa collegata"].iloc[0], "Importo (€)": round(float(g["Dare (€)"].sum()), 2),
                 "Va a (dare)": conti_lato(g, "Dare (€)"), "Viene da (avere)": conti_lato(g, "Avere (€)")}
                 for n, g in df_pn.groupby("N° reg.", sort=False)]), width="stretch", hide_index=True)
@@ -394,10 +395,9 @@ def pagina_prima_nota():
                 if parte.empty:
                     colonna.caption("Nessun importo nell'esercizio.")
                     continue
-                colonna.dataframe(pd.DataFrame({"Conto": parte["nome"], "Codice": parte["codice"],
+                tabella(dove=colonna, df=pd.DataFrame({"Conto": parte["nome"], "Codice": parte["codice"],
                                                 "Importo (€)": (segno_r * (parte["Tot_Dare"] - parte["Tot_Avere"])).round(2)}),
-                                  width="stretch", hide_index=True,
-                                  column_config={"Importo (€)": st.column_config.NumberColumn(format="%.2f")})
+                                  width="stretch", hide_index=True)
 
             if not df_rend.empty:
                 with st.expander("🔎 Apri il mastrino di un conto (le registrazioni che lo compongono)"):
@@ -414,9 +414,7 @@ def pagina_prima_nota():
                     df_mast["Importo (€)"] = (segno_m * (df_mast["dare"] - df_mast["avere"])).round(2)
                     df_mast["Progressivo (€)"] = df_mast["Importo (€)"].cumsum().round(2)
                     st.metric(f"Totale {conto_m}", solleciti.euro(df_mast['Importo (€)'].sum()))
-                    st.dataframe(df_mast.rename(columns={"mov": "N° reg."}).drop(columns=["dare", "avere"]), width="stretch", hide_index=True,
-                                 column_config={"Importo (€)": st.column_config.NumberColumn(format="%.2f"),
-                                                "Progressivo (€)": st.column_config.NumberColumn(format="%.2f")})
+                    tabella(df_mast.rename(columns={"mov": "N° reg."}).drop(columns=["dare", "avere"]), width="stretch", hide_index=True)
                     st.caption("Il «N° reg.» è quello della Prima nota → Movimenti"
                                + (": lì puoi correggere la registrazione. " if puo_salvare() else ". ")
                                + "Un importo negativo è uno storno o una rettifica.")
@@ -575,7 +573,7 @@ def pagina_prima_nota():
                 m2.metric("Crediti verso sponsor", solleciti.euro(tot_sponsor))
                 m3.metric("Patrimonio netto di apertura", solleciti.euro(netto))
                 if righe_ap:
-                    st.dataframe(pd.DataFrame(righe_ap, columns=["Conto", "Descrizione", "Dare (€)", "Avere (€)"]), width="stretch", hide_index=True)
+                    tabella(pd.DataFrame(righe_ap, columns=["Conto", "Descrizione", "Dare (€)", "Avere (€)"]), width="stretch", hide_index=True)
 
                 if st.button(f"💾 Salva apertura esercizio {es_sel}", type="primary", disabled=not righe_ap or apertura_bloccata, key=ka + "salva"):
                     try:
@@ -626,7 +624,7 @@ def pagina_prima_nota():
             if df_chiusi.empty:
                 st.info("Nessun esercizio chiuso.")
             else:
-                st.dataframe(pd.DataFrame({
+                tabella(pd.DataFrame({
                     "Esercizio": df_chiusi["esercizio"],
                     "Periodo": [f"{datetime.date.fromisoformat(a):%d/%m/%Y} – {datetime.date.fromisoformat(b):%d/%m/%Y}"
                                 for a, b in zip(df_chiusi["data_inizio"], df_chiusi["data_fine"])],
@@ -725,8 +723,8 @@ def pagina_prima_nota():
                 st.info("Nessun F24 registrato.")
             else:
                 st.markdown("##### Registro degli F24")
-                st.dataframe(pd.DataFrame({
-                    "Data": pd.to_datetime(df_f24["data"]).dt.strftime("%d/%m/%Y"),
+                tabella(pd.DataFrame({
+                    "Data": pd.to_datetime(df_f24["data"]),
                     "Codice tributo": [f24.etichetta(c) if c in f24.CODICI_TRIBUTO else c for c in df_f24["codice_tributo"]],
                     "Periodo": df_f24["periodo"].fillna(""), "Importo (€)": df_f24["importo"],
                     "Pagato con": df_f24["modalita_pagamento"].fillna(""), "Note": df_f24["note"].fillna("")}), width="stretch", hide_index=True)
@@ -779,9 +777,9 @@ def pagina_prima_nota():
                 if not mancanti_ec.empty:
                     st.markdown(f"##### Movimenti dell'estratto non registrati ({len(mancanti_ec)})")
                     if not puo_salvare():
-                        st.dataframe(pd.DataFrame({"Data": pd.to_datetime(mancanti_ec["Data"]).dt.strftime("%d/%m/%Y"),
+                        tabella(pd.DataFrame({"Data": pd.to_datetime(mancanti_ec["Data"]),
                                                    "Importo (€)": mancanti_ec["Importo"], "Descrizione": mancanti_ec["Descrizione"]}),
-                                     width="stretch", hide_index=True, column_config={"Importo (€)": st.column_config.NumberColumn(format="%.2f")})
+                                     width="stretch", hide_index=True)
                     else:
                         conti_reg_ec = leggi_df("SELECT codice || ' - ' || nome AS conto FROM piano_dei_conti "
                                                 "WHERE livello = 3 AND tipo IN ('COSTO', 'RICAVO') ORDER BY codice")["conto"].tolist()
@@ -820,14 +818,14 @@ def pagina_prima_nota():
 
                 if not non_trovate_ec.empty:
                     st.markdown(f"##### Registrazioni della prima nota che non compaiono nell'estratto ({len(non_trovate_ec)})")
-                    st.dataframe(pd.DataFrame({"Data": pd.to_datetime(non_trovate_ec["Data"]).dt.strftime("%d/%m/%Y"),
+                    tabella(pd.DataFrame({"Data": pd.to_datetime(non_trovate_ec["Data"]),
                                                "Causale": non_trovate_ec["Causale"], "Importo (€)": non_trovate_ec["Importo"]}),
                                  width="stretch", hide_index=True)
                     st.caption("Controlla data, importo e conto: possono essere registrazioni sbagliate, doppie o sul conto sbagliato."
                                + (" Si correggono da «Modifica o elimina una registrazione» nel giornale." if puo_salvare() else ""))
 
                 with st.expander("Tutti i movimenti dell'estratto"):
-                    st.dataframe(pd.DataFrame({"Data": pd.to_datetime(abbinati_ec["Data"]).dt.strftime("%d/%m/%Y"),
+                    tabella(pd.DataFrame({"Data": pd.to_datetime(abbinati_ec["Data"]),
                                                "Descrizione": abbinati_ec["Descrizione"], "Importo (€)": abbinati_ec["Importo"],
                                                "In prima nota": ["✅" if pd.notna(x) else "❌" for x in abbinati_ec["riga_id"]]}),
                                  width="stretch", hide_index=True)

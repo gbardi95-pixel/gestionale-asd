@@ -153,6 +153,65 @@ def leggi_df(sql, params=None):
             risorsa["replica"] = False
             return pd.read_sql_query(sql, risorsa["conn"], params=parametri)
 
+# Tabelle: stesso aspetto ovunque. Importi in euro, date gg/mm/aaaa (restano date vere: cliccando l'intestazione si ordinano bene)
+FORMATO_EURO = "euro"
+FORMATO_DATA = "DD/MM/YYYY"
+_NOMI_DATA = re.compile(r"^(data|scadenza|dal|al|certificato fino al)\b|^data[ _]", re.IGNORECASE)
+_DATA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}( 00:00:00)?$")
+_DATA_ORA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}")
+
+def _date_iso(serie, modello):
+    """True se tutti i valori non vuoti della colonna sono testi data nel formato del modello."""
+    valori = [str(v) for v in serie if v is not None and not (isinstance(v, float) and pd.isna(v)) and str(v).strip() not in ("", "NaT")]
+    return bool(valori) and all(modello.match(v) for v in valori)
+
+def tabella(df, column_config=None, dove=None, **opzioni):
+    """st.dataframe con il formato comune: colonne con «€» nel nome come importi, colonne data come gg/mm/aaaa,
+    senza il numero di riga e a tutta larghezza. Le impostazioni passate a mano vincono su quelle automatiche.
+    Cambia solo come si vedono i dati: la tabella di partenza non viene toccata."""
+    dove = dove or st
+    if not isinstance(df, pd.DataFrame):
+        return dove.dataframe(df, column_config=column_config, **opzioni)
+    vista, colonne = df, {}
+    for nome in df.columns:
+        testo, serie = str(nome), df[nome]
+        if "€" in testo and pd.api.types.is_numeric_dtype(serie) and not pd.api.types.is_bool_dtype(serie):
+            colonne[nome] = st.column_config.NumberColumn(format=FORMATO_EURO)
+        elif pd.api.types.is_datetime64_any_dtype(serie):
+            piene = serie.dropna()
+            con_ora = bool(((piene.dt.hour != 0) | (piene.dt.minute != 0)).any())
+            colonne[nome] = (st.column_config.DatetimeColumn(format=FORMATO_DATA + " HH:mm") if con_ora
+                             else st.column_config.DateColumn(format=FORMATO_DATA))
+        elif serie.dtype == object and _NOMI_DATA.search(testo.strip()):
+            if _date_iso(serie, _DATA_ISO):
+                if vista is df:
+                    vista = df.copy()
+                vista[nome] = pd.to_datetime(serie, errors="coerce").dt.date
+                colonne[nome] = st.column_config.DateColumn(format=FORMATO_DATA)
+            elif _date_iso(serie, _DATA_ORA_ISO):
+                if vista is df:
+                    vista = df.copy()
+                vista[nome] = pd.to_datetime(serie, errors="coerce")
+                colonne[nome] = st.column_config.DatetimeColumn(format=FORMATO_DATA + " HH:mm")
+    # Dove manca qualche data Streamlit scriverebbe «None»: in quelle colonne la data diventa testo gg/mm/aaaa e il vuoto «—»
+    for nome, regola in list(colonne.items()):
+        if isinstance(regola, dict) and regola.get("type_config", {}).get("type") in ("date", "datetime") and vista[nome].isna().any():
+            con_ora = regola["type_config"]["type"] == "datetime"
+            if vista is df:
+                vista = df.copy()
+            vista[nome] = [pd.Timestamp(v).strftime("%d/%m/%Y %H:%M" if con_ora else "%d/%m/%Y") if pd.notna(v) else "—" for v in vista[nome]]
+            del colonne[nome]
+    # Celle di testo vuote: vuote anche a schermo, non «None»
+    for nome in vista.columns:
+        if vista[nome].dtype == object and nome not in colonne and vista[nome].isna().any():
+            if vista is df:
+                vista = df.copy()
+            vista[nome] = vista[nome].where(vista[nome].notna(), "")
+    colonne.update(column_config or {})
+    opzioni.setdefault("hide_index", True)
+    opzioni.setdefault("width", "stretch")
+    return dove.dataframe(vista, column_config=colonne or None, **opzioni)
+
 @st.cache_data(show_spinner=False, max_entries=20)
 def excel_da_fogli(fogli, titolo=None):
     """File Excel con un foglio per ogni (nome, tabella); il titolo va in cima al primo foglio.

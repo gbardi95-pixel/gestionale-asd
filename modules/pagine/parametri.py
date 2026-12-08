@@ -1,5 +1,6 @@
 """Pagina «Parametri stagione»."""
 from modules.pagine import comune
+from modules.pagine.comune import tabella
 import datetime
 import pandas as pd
 import streamlit as st
@@ -98,7 +99,7 @@ def pagina_parametri():
         q3.metric("Da incassare", solleciti.euro(df_sit['Da versare (€)'].clip(lower=0).sum()))
         solo_da_pagare = st.checkbox("Mostra solo chi deve ancora pagare", value=False)
         vista_sit = df_sit[df_sit["Da versare (€)"] > 0] if solo_da_pagare else df_sit
-        st.dataframe(vista_sit.drop(columns=["anagrafica_id"]), width="stretch", hide_index=True)
+        tabella(vista_sit.drop(columns=["anagrafica_id"]), width="stretch", hide_index=True)
         st.caption(f"Tesserati attivi. Versato = ricevute emesse dal {ini_par.strftime('%d/%m/%Y')} al {fin_par.strftime('%d/%m/%Y')} "
                    "(escluse quelle che incassano quote degli esercizi precedenti).")
 
@@ -138,7 +139,7 @@ def pagina_parametri():
             s1.metric("Persone da sollecitare", len(df_soll))
             s2.metric("Totale da incassare", solleciti.euro(df_soll["Totale (€)"].sum()))
             s3.metric("Senza telefono né email", int(((df_soll["Telefono"] == "") & (df_soll["Email"] == "")).sum()))
-            st.dataframe(df_soll.drop(columns=["anagrafica_id"]), width="stretch", hide_index=True)
+            tabella(df_soll.drop(columns=["anagrafica_id"]), width="stretch", hide_index=True)
             oggetto_soll = f"Quota stagione {es_par}" + (f" - {comune.NOME_SOCIETA}" if comune.NOME_SOCIETA else "")
             for _, r in df_soll.iterrows():
                 testo_soll = solleciti.componi(modello_soll, r["Persona"], r["Quota (€)"], r["Arretrati (€)"], es_par, pagamento_soll, comune.NOME_SOCIETA)
@@ -161,7 +162,7 @@ def pagina_parametri():
         df_costo = quote.costo_tesseramenti(df_tess_par, df_par)
         totale_costo = float(df_costo["Totale (€)"].sum()) if not df_costo.empty else 0.0
         st.metric(f"Totale dovuto all'ente per la stagione {es_par}", solleciti.euro(totale_costo))
-        st.dataframe(df_costo.drop(columns=["Conto"]), width="stretch", hide_index=True)
+        tabella(df_costo.drop(columns=["Conto"]), width="stretch", hide_index=True)
         st.caption("Calcolato sui tesserati attivi di oggi e sui costi dei parametri. Iscrizione e cauzione sono contate una volta "
                    "per ogni squadra con tesserati (escluso lo staff).")
 
@@ -182,7 +183,7 @@ def pagina_parametri():
             """, [g[2] for g in gruppi_pag] + [str(ini_par), str(fin_par)])
         gia = {r.codice: float(r.tot) for r in registrato.itertuples()}
         dovuto_gruppo = {g[2]: float(df_costo.loc[df_costo["Conto"] == g[2], "Totale (€)"].sum()) for g in gruppi_pag}
-        st.dataframe(pd.DataFrame([{"Voce": nome, "Dovuto (€)": dovuto_gruppo[conto], "Già pagato nella stagione (€)": gia.get(conto, 0.0),
+        tabella(pd.DataFrame([{"Voce": nome, "Dovuto (€)": dovuto_gruppo[conto], "Già pagato nella stagione (€)": gia.get(conto, 0.0),
                                     "Da pagare (€)": round(dovuto_gruppo[conto] - gia.get(conto, 0.0), 2)} for _, nome, conto in gruppi_pag]),
                      width="stretch", hide_index=True)
 

@@ -1,5 +1,6 @@
 """Pagina «Distinte di gara»."""
 from modules.pagine import comune
+from modules.pagine.comune import tabella
 import base64
 import datetime
 import pandas as pd
@@ -354,8 +355,8 @@ def pagina_distinte():
         else:
             vista = df_archivio.rename(columns={"data_gara": "Data", "ora": "Ora", "squadra_casa": "Casa", "squadra_ospite": "Ospite",
                                                 "campo": "Campo", "competizione": "Competizione", "giocatori": "Giocatori"}).drop(columns=["id"])
-            vista["Data"] = pd.to_datetime(vista["Data"]).dt.strftime("%d/%m/%Y")
-            st.dataframe(vista, width="stretch", hide_index=True)
+            vista["Data"] = pd.to_datetime(vista["Data"])
+            tabella(vista, width="stretch", hide_index=True)
             etichette_arch = {int(r.id): f"{pd.Timestamp(r.data_gara).strftime('%d/%m/%Y')} - {r.squadra_casa or '?'} vs {r.squadra_ospite or '?'}"
                               for r in df_archivio.itertuples()}
             id_arch = st.selectbox("Distinta", list(etichette_arch), format_func=etichette_arch.get, key="arch_sel")

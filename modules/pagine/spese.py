@@ -3,7 +3,7 @@ import datetime
 import pandas as pd
 import streamlit as st
 from modules import solleciti
-from modules.pagine.comune import (db_write, leggi_df, get_conto_id, riscrivi_movimento, esercizio_corrente, CONTI_PAGAMENTO_SPESE,
+from modules.pagine.comune import (tabella, db_write, leggi_df, get_conto_id, riscrivi_movimento, esercizio_corrente, CONTI_PAGAMENTO_SPESE,
     _righe_segno, registra_spesa, registra_pagamento_spesa, importa_fatture_elettroniche)
 
 def pagina_spese():
@@ -100,8 +100,8 @@ def pagina_spese():
             per_cat = nell_es.groupby("categoria_spesa")["totale"].sum().sort_values(ascending=False)
             st.caption(f"Esercizio {etich_s}: {solleciti.euro(nell_es['totale'].sum())} — " +
                        " · ".join(f"{nomi_cat.get(c, c)} {solleciti.euro(v)}" for c, v in per_cat.items()))
-        st.dataframe(pd.DataFrame({
-            "Data": pd.to_datetime(df_sp["data_doc"]).dt.strftime("%d/%m/%Y"), "Fornitore": df_sp["fornitore"], "Documento": df_sp["numero_doc"],
+        tabella(pd.DataFrame({
+            "Data": pd.to_datetime(df_sp["data_doc"]), "Fornitore": df_sp["fornitore"], "Documento": df_sp["numero_doc"],
             "Descrizione": df_sp["causale_spesa"], "Categoria": df_sp["categoria_spesa"].map(lambda c: nomi_cat.get(c, c)),
             "Totale (€)": df_sp["totale"], "IVA (€)": df_sp["iva"],
             "Pagata": df_sp.apply(lambda r: f"{pd.to_datetime(r['data_pagamento']).strftime('%d/%m/%Y')} ({r['modalita_pagamento']})"

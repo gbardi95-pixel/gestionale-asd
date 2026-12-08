@@ -1,5 +1,6 @@
 """Pagina «Backup ed esportazioni»."""
 from modules.pagine import comune
+from modules.pagine.comune import tabella
 import datetime
 import time
 import pandas as pd
@@ -98,7 +99,7 @@ def pagina_backup():
         file_es, conteggi_es = st.session_state["bk_esercizio_file"][1]
         st.download_button(f"📥 Scarica l'esercizio {es_bk} (.xlsx)", file_es,
                            file_name=f"esercizio_{es_bk.replace('/', '-')}_{oggi_txt}.xlsx", mime=MIME_XLSX)
-        st.dataframe(pd.DataFrame(conteggi_es), hide_index=True)
+        tabella(pd.DataFrame(conteggi_es), hide_index=True)
 
     if utente_corrente()["ruolo"] != "ADMIN":
         return
@@ -123,7 +124,7 @@ def pagina_backup():
                 conn_rip.close()
             confronto_rip = pd.DataFrame([{"Tabella": t, "Righe nella copia": len(tabelle_rip[t][1]) if t in tabelle_rip else "—",
                                             "Righe attuali": n} for t, n in sorted(attuali_rip.items())])
-            st.dataframe(confronto_rip, width="stretch", hide_index=True)
+            tabella(confronto_rip, width="stretch", hide_index=True)
             if versione_rip < comune.VERSIONE_SCHEMA_DB:
                 st.caption(f"La copia è di una versione precedente (schema {versione_rip}): le colonne aggiunte dopo resteranno vuote.")
             conferma_rip = st.text_input("Per confermare scrivi RIPRISTINA", key="rip_conferma")

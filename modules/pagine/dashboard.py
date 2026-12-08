@@ -1,5 +1,6 @@
 """Pagina «Dashboard e scadenze»."""
 from modules.pagine import comune
+from modules.pagine.comune import tabella
 import datetime
 import pandas as pd
 import streamlit as st
@@ -74,15 +75,15 @@ def dashboard_allenatore():
     righe_cert = []
     for r in gioc.itertuples():
         if pd.isna(r.scad):
-            righe_cert.append((r.nome, "⛔ mancante", ""))
+            righe_cert.append((r.nome, "⛔ mancante", None))
         elif str(r.scad) < oggi:
-            righe_cert.append((r.nome, "⛔ scaduto", pd.to_datetime(r.scad).strftime("%d/%m/%Y")))
+            righe_cert.append((r.nome, "⛔ scaduto", pd.to_datetime(r.scad).date()))
         elif r.idoneita in ("NON_IDONEO", "IN_ATTESA"):
-            righe_cert.append((r.nome, f"⛔ {r.idoneita.replace('_', ' ').lower()}", pd.to_datetime(r.scad).strftime("%d/%m/%Y")))
+            righe_cert.append((r.nome, f"⛔ {r.idoneita.replace('_', ' ').lower()}", pd.to_datetime(r.scad).date()))
         elif str(r.scad) < limite:
-            righe_cert.append((r.nome, "⚠️ scade prima della partita", pd.to_datetime(r.scad).strftime("%d/%m/%Y")))
+            righe_cert.append((r.nome, "⚠️ scade prima della partita", pd.to_datetime(r.scad).date()))
     if righe_cert:
-        st.dataframe(pd.DataFrame(righe_cert, columns=["Giocatore", "Situazione", "Scadenza"]), width="stretch", hide_index=True)
+        tabella(pd.DataFrame(righe_cert, columns=["Giocatore", "Situazione", "Scadenza"]), width="stretch", hide_index=True)
     else:
         st.success("Tutti i certificati sono validi fino alla prossima partita.")
 
@@ -108,9 +109,9 @@ def dashboard_allenatore():
         if aid in nomi and aid not in situazioni and n_amm % 3 == 2:
             diffidati.append((nomi[aid], f"{n_amm} ammonizioni nelle partite registrate: alla prossima scatta la squalifica per una giornata"))
     if squalificati:
-        st.dataframe(pd.DataFrame(squalificati, columns=["⛔ Squalificati (non disponibili)", "Dettaglio"]), width="stretch", hide_index=True)
+        tabella(pd.DataFrame(squalificati, columns=["⛔ Squalificati (non disponibili)", "Dettaglio"]), width="stretch", hide_index=True)
     if diffidati:
-        st.dataframe(pd.DataFrame(diffidati, columns=["⚠️ A rischio: alla prossima ammonizione scatta la squalifica", "Dettaglio"]), width="stretch", hide_index=True)
+        tabella(pd.DataFrame(diffidati, columns=["⚠️ A rischio: alla prossima ammonizione scatta la squalifica", "Dettaglio"]), width="stretch", hide_index=True)
     if not squalificati and not diffidati:
         st.success("Nessuno squalificato o diffidato. (Dipende dai comunicati importati nella pagina «Convocazioni e presenze».)")
 
@@ -229,30 +230,20 @@ def pagina_dashboard():
         r_sc = senza_conv.iloc[0]
         da_fare.append(("convocazioni", f"📣 Partita del {pd.to_datetime(r_sc['data']).strftime('%d/%m/%Y')}"
                         + (f" contro {r_sc['avversario']}" if r_sc["avversario"] else "") + " senza convocazione"))
-    st.markdown("### ✅ Da fare")
-    if not da_fare:
-        st.success("Niente di urgente: nessuna spesa da pagare, ammenda da registrare"
-                   + (" o certificato da sistemare." if con_persone else "."))
-    for url_df, testo_df in da_fare:
-        c_testo, c_link = st.columns([4, 1])
-        c_testo.markdown(testo_df)
-        if url_df in pagine_menu():
-            c_link.page_link(pagine_menu()[url_df], label="Apri →")
-    st.divider()
-
-    st.markdown("### 🗓️ Scadenze fiscali")
-    if not vicine_sc:
-        st.success(f"Nessuna scadenza fiscale nei prossimi {scadenze.GIORNI_PREAVVISO} giorni.")
-    for s in vicine_sc:
-        testo_sc = f"**{s['scadenza']:%d/%m/%Y}** – {s['cosa']}" + (f": **{solleciti.euro(s['importo'])}**" if s["importo"] is not None else "")
-        if s["scadenza"] < oggi_sc:
-            st.error(f"⛔ Scaduta, ancora da versare: {testo_sc}")
-        elif (s["scadenza"] - oggi_sc).days <= 15:
-            st.warning(f"⏰ {testo_sc}")
-        else:
-            st.info(f"🗓️ {testo_sc}")
-    st.caption("Calcolate da IVA, ritenute e contributi registrati in prima nota e non ancora chiusi con un F24: quando registri l'F24 la scadenza sparisce. "
-               "Date e codici da confermare con il commercialista e il consulente del lavoro.")
+    # In alto le cifre principali (riquadri che sul telefono vanno a capo), poi la soglia 398, le cose da fare e le scadenze
+    ini_dash, fin_dash, etich_dash = esercizio_corrente()
+    df_tess_dash, df_vers_dash = dati_quote(ini_dash, fin_dash)
+    da_incassare_dash = quote.situazione_quote(df_tess_dash, parametri_esercizio(etich_dash), df_vers_dash)["Da versare (€)"].clip(lower=0).sum()
+    with st.container(horizontal=True):
+        if con_persone:
+            st.metric("Anagrafiche Attive", int(num_tesserati), f"{int(num_giocatori)} giocano", delta_color="off", border=True)
+        st.metric(f"Quote Incassate ({current_year})", solleciti.euro(tot_quote),
+                  f"{solleciti.euro(da_incassare_dash)} da incassare (stagione {etich_dash})" if da_incassare_dash else None,
+                  delta_color="off", border=True)
+        st.metric(f"Ricavi Sponsor 398 ({current_year})", solleciti.euro(tot_sponsor), border=True)
+        st.metric("IVA 398 ancora da versare", solleciti.euro(iva_50_versare),
+                  f"su {solleciti.euro(debito_iva)} di IVA delle fatture non ancora chiusa con F24" if debito_iva > 0 else None,
+                  delta_color="off", border=True)
 
     # Soglia del regime 398/91: proventi commerciali dell'anno al netto dell'IVA, fatture non ancora incassate comprese
     incassati_398 = proventi_commerciali_soglia_398(oggi_sc.year)
@@ -264,26 +255,41 @@ def pagina_dashboard():
     elif quota_soglia >= 0.8:
         st.warning("⚠️ Proventi commerciali oltre l'80% della soglia del regime 398: tieni d'occhio le prossime sponsorizzazioni.")
 
-    st.divider()
-    st.markdown("### 📊 Numeri principali")
-    if con_persone:
-        k1, k2, k3, k4 = st.columns(4)
-        k1.metric("Anagrafiche Attive", int(num_tesserati), f"{int(num_giocatori)} giocano", delta_color="off")
-    else:
-        k2, k3, k4 = st.columns(3)
-    ini_dash, fin_dash, etich_dash = esercizio_corrente()
-    df_tess_dash, df_vers_dash = dati_quote(ini_dash, fin_dash)
-    da_incassare_dash = quote.situazione_quote(df_tess_dash, parametri_esercizio(etich_dash), df_vers_dash)["Da versare (€)"].clip(lower=0).sum()
-    k2.metric(f"Quote Incassate ({current_year})", solleciti.euro(tot_quote),
-              f"{solleciti.euro(da_incassare_dash)} da incassare (stagione {etich_dash})" if da_incassare_dash else None, delta_color="off")
-    k3.metric(f"Ricavi Sponsor 398 ({current_year})", solleciti.euro(tot_sponsor))
-    k4.metric("IVA 398 ancora da versare", solleciti.euro(iva_50_versare),
-              f"su {solleciti.euro(debito_iva)} di IVA delle fatture non ancora chiusa con F24" if debito_iva > 0 else None, delta_color="off")
+    with st.container(border=True):
+        st.markdown(f"#### ✅ Da fare ({len(da_fare)})" if da_fare else "#### ✅ Da fare")
+        if not da_fare:
+            st.success("Niente di urgente: nessuna spesa da pagare, ammenda da registrare"
+                       + (" o certificato da sistemare." if con_persone else "."))
+        for url_df, testo_df in da_fare:
+            c_testo, c_link = st.columns([5, 1], vertical_alignment="center")
+            c_testo.markdown(testo_df)
+            if url_df in pagine_menu():
+                c_link.page_link(pagine_menu()[url_df], label="Apri →")
+
+    with st.container(border=True):
+        scadute_sc = [s for s in vicine_sc if s["scadenza"] < oggi_sc]
+        vicine15_sc = [s for s in vicine_sc if s["scadenza"] >= oggi_sc and (s["scadenza"] - oggi_sc).days <= 15]
+        riassunto_sc = ", ".join(x for x in (f"{len(scadute_sc)} scadut{'a' if len(scadute_sc) == 1 else 'e'}" if scadute_sc else "",
+                                              f"{len(vicine15_sc)} entro 15 giorni" if vicine15_sc else "") if x)
+        st.markdown("#### 🗓️ Scadenze fiscali" + (f": {riassunto_sc}" if riassunto_sc else ""))
+        if not vicine_sc:
+            st.success(f"Nessuna scadenza fiscale nei prossimi {scadenze.GIORNI_PREAVVISO} giorni.")
+        for s in vicine_sc:
+            testo_sc = f"**{s['scadenza']:%d/%m/%Y}** – {s['cosa']}" + (f": **{solleciti.euro(s['importo'])}**" if s["importo"] is not None else "")
+            if s["scadenza"] < oggi_sc:
+                st.markdown(f":red-badge[:material/error: Scaduta, ancora da versare] {testo_sc}")
+            elif (s["scadenza"] - oggi_sc).days <= 15:
+                giorni_sc = (s["scadenza"] - oggi_sc).days
+                quando_sc = "Oggi" if giorni_sc == 0 else ("Domani" if giorni_sc == 1 else f"Tra {giorni_sc} giorni")
+                st.markdown(f":orange-badge[:material/schedule: {quando_sc}] {testo_sc}")
+            else:
+                st.markdown(f":blue-badge[:material/event: Prossima] {testo_sc}")
+        st.caption("Calcolate da IVA, ritenute e contributi registrati in prima nota e non ancora chiusi con un F24: quando registri l'F24 la scadenza sparisce. "
+                   "Date e codici da confermare con il commercialista e il consulente del lavoro.")
 
     if not con_persone:
         return
-    st.divider()
-    st.markdown("### 🚑 Certificati medici (solo tesserati che giocano)")
+    st.markdown("#### 🚑 Certificati medici (solo tesserati che giocano)")
     st.caption("Chi non svolge attività sportiva (es. dirigenti che non giocano) non ha l'obbligo del certificato e non compare qui.")
     if not df_cert_alert.empty:
         # Un riepilogo con i conteggi al posto di un avviso per persona; l'elenco si apre a richiesta
@@ -298,13 +304,13 @@ def pagina_dashboard():
         with st.expander(f"📋 Elenco dei tesserati ({len(df_cert_alert)})"):
             elenco_cert = df_cert_alert.drop(columns=["telefono", "email"]).copy()
             elenco_cert["Categoria"] = elenco_cert["Categoria"].map(nome_squadra)
-            elenco_cert["Scadenza"] = [pd.Timestamp(d).strftime("%d/%m/%Y") if qualifiche.testo(d) else "—" for d in elenco_cert["Scadenza"]]
+            elenco_cert["Scadenza"] = [pd.Timestamp(d).date() if qualifiche.testo(d) else None for d in elenco_cert["Scadenza"]]
             for colonna in ("Tipo", "Idoneità"):
                 elenco_cert[colonna] = [qualifiche.testo(v).replace("_", " ").capitalize() or "—" for v in elenco_cert[colonna]]
             elenco_cert.insert(1, "Situazione", [
                 "Mancante" if m else ("Scaduto" if str(d) < today else "In scadenza")
                 for m, d in zip(senza_data, df_cert_alert["Scadenza"].fillna(""))])
-            st.dataframe(elenco_cert, width="stretch", hide_index=True)
+            tabella(elenco_cert, width="stretch", hide_index=True)
         with st.expander(f"📣 Avvisi da inviare ({len(df_cert_alert)}): messaggio pronto per WhatsApp o email"):
             modello_cert = leggi_impostazione("testo_avviso_certificato", solleciti.TESTO_CERTIFICATO)
             if puo_salvare():
