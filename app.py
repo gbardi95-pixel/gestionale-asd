@@ -165,8 +165,8 @@ def _rientro_ricordato():
             utente = None
         else:
             valida = (segreto_imp == utenti.impronta(_segreto_utente(conn, uid))) and ACCESSI_PERSONALI
-            r = conn.execute("SELECT id, nome_utente, nome, ruolo, squadre, cambio_password FROM utenti WHERE id = ?", [int(uid)]).fetchone()
-            utente = {"id": r[0], "nome_utente": r[1], "nome": r[2], "ruolo": r[3], "squadre": utenti.squadre_da_testo(r[4]),
+            r = conn.execute("SELECT id, nome_utente, nome, ruolo, squadre, cambio_password, revisore FROM utenti WHERE id = ?", [int(uid)]).fetchone()
+            utente = {"id": r[0], "nome_utente": r[1], "nome": r[2], "ruolo": utenti.ruolo_letto(r[3], r[6]), "squadre": utenti.squadre_da_testo(r[4]),
                       "cambio_password": bool(r[5])} if r else None
             valida = valida and utente is not None
         if not valida:
@@ -248,12 +248,12 @@ def _verifica_accesso():
     utente = st.session_state.get("utente")
     if utente and ACCESSI_PERSONALI:
         # Ruolo, squadre e disattivazione decisi dall'amministratore valgono subito, anche a chi è già dentro
-        df_ut = leggi_df("SELECT nome, ruolo, squadre, attivo FROM utenti WHERE id = ?", [utente["id"]])
+        df_ut = leggi_df("SELECT nome, ruolo, squadre, attivo, revisore FROM utenti WHERE id = ?", [utente["id"]])
         if df_ut.empty or not int(df_ut["attivo"].iloc[0]):
             for chiave in ("autenticato", "utente"):
                 st.session_state.pop(chiave, None)
             st.rerun()
-        utente.update(nome=df_ut["nome"].iloc[0], ruolo=df_ut["ruolo"].iloc[0], squadre=utenti.squadre_da_testo(df_ut["squadre"].iloc[0]))
+        utente.update(nome=df_ut["nome"].iloc[0], ruolo=utenti.ruolo_letto(df_ut["ruolo"].iloc[0], df_ut["revisore"].iloc[0]), squadre=utenti.squadre_da_testo(df_ut["squadre"].iloc[0]))
         if utente.get("cambio_password"):
             st.title(f"⚽ {APP_TITLE}")
             st.subheader(f"Benvenuto, {utente['nome']}")
@@ -274,6 +274,18 @@ def _verifica_accesso():
 
 # Squadre / inquadramenti: allineati ai valori ammessi dal vincolo CHECK del database
 CATEGORIE_LISTA = ["STAFF", "PRIMA_SQUADRA", "JUNIORES", "ALLIEVI", "GIOVANISSIMI", "SCUOLA_CALCIO"]
+ETICHETTE_SQUADRE = {"PRIMA_SQUADRA": "Prima squadra", "JUNIORES": "Juniores", "ALLIEVI": "Allievi", "GIOVANISSIMI": "Giovanissimi",
+                     "SCUOLA_CALCIO": "Scuola calcio", "STAFF": "Staff"}
+
+
+def nome_squadra(codice):
+    """Nome leggibile della squadra o categoria; un valore sconosciuto resta com'è, uno mancante è vuoto."""
+    return ETICHETTE_SQUADRE.get(codice, qualifiche.testo(codice))
+
+
+def conta(n, uno, tanti):
+    """«1 spesa», «3 spese»."""
+    return f"{n} {uno if n == 1 else tanti}"
 
 # ---------------------------------------------------------
 # HELPER DB & FUNZIONI UTILITY
@@ -793,12 +805,13 @@ def dashboard_allenatore():
     if not proprie:
         st.info("Non hai ancora squadre assegnate: chiedi all'amministratore di indicarle nella pagina «Utenti e registro».")
         return
-    cat = st.selectbox("Squadra", proprie, key="dash_all_squadra") if len(proprie) > 1 else proprie[0]
+    cat = st.selectbox("Squadra", proprie, format_func=nome_squadra, key="dash_all_squadra") if len(proprie) > 1 else proprie[0]
     oggi = datetime.date.today().isoformat()
     gioc = leggi_df(
-        "SELECT a.id, a.denominazione AS nome, c.scad FROM tesserati_calcio t JOIN anagrafiche a ON a.id = t.anagrafica_id "
-        "LEFT JOIN (SELECT anagrafica_id, MAX(data_scadenza) AS scad FROM certificati_medici GROUP BY anagrafica_id) c ON c.anagrafica_id = a.id "
-        "WHERE t.stato = 'ATTIVO' AND t.gioca = 1 AND t.categoria = ? ORDER BY a.denominazione", [cat])
+        "SELECT a.id, a.denominazione AS nome, c.data_scadenza AS scad, c.stato_idoneita AS idoneita FROM tesserati_calcio t "
+        "JOIN anagrafiche a ON a.id = t.anagrafica_id "
+        "LEFT JOIN certificati_medici c ON c.id = (SELECT id FROM certificati_medici WHERE anagrafica_id = a.id ORDER BY data_scadenza DESC, id DESC LIMIT 1) "
+        "WHERE t.stato = 'ATTIVO' AND t.gioca = 1 AND t.categoria IN (?, 'STAFF') ORDER BY a.denominazione", [cat])
     nomi = {int(r.id): r.nome for r in gioc.itertuples()}
     prossima = leggi_df("SELECT data, ora, avversario, squadra_casa, squadra_ospite FROM eventi_squadra WHERE tipo = 'PARTITA' AND categoria = ? AND data >= ? "
                         "ORDER BY data, id LIMIT 1", [cat, oggi])
@@ -818,6 +831,8 @@ def dashboard_allenatore():
             righe_cert.append((r.nome, "⛔ mancante", ""))
         elif str(r.scad) < oggi:
             righe_cert.append((r.nome, "⛔ scaduto", pd.to_datetime(r.scad).strftime("%d/%m/%Y")))
+        elif r.idoneita in ("NON_IDONEO", "IN_ATTESA"):
+            righe_cert.append((r.nome, f"⛔ {r.idoneita.replace('_', ' ').lower()}", pd.to_datetime(r.scad).strftime("%d/%m/%Y")))
         elif str(r.scad) < limite:
             righe_cert.append((r.nome, "⚠️ scade prima della partita", pd.to_datetime(r.scad).strftime("%d/%m/%Y")))
     if righe_cert:
@@ -883,6 +898,7 @@ def pagina_dashboard():
         dashboard_allenatore()
         return
     st.subheader("📊 Dashboard e scadenze")
+    con_persone = utenti.vede_persone(utente_corrente()["ruolo"])
 
     today = datetime.date.today().strftime("%Y-%m-%d")
     current_year = str(datetime.date.today().year)
@@ -962,24 +978,25 @@ def pagina_dashboard():
                          "COALESCE(SUM(CASE WHEN data_scadenza IS NOT NULL AND data_scadenza < ? THEN 1 ELSE 0 END), 0) AS scadute "
                          "FROM fatture_passive WHERE data_pagamento IS NULL", [today]).iloc[0]
     if int(sp_aperte["n"]):
-        da_fare.append(("spese", f"💳 {int(sp_aperte['n'])} spese da pagare, € {float(sp_aperte['tot']):,.2f}"
-                        + (f" ({int(sp_aperte['scadute'])} già scadute)" if int(sp_aperte["scadute"]) else "")))
+        da_fare.append(("spese", f"💳 {conta(int(sp_aperte['n']), 'spesa', 'spese')} da pagare, {solleciti.euro(float(sp_aperte['tot']))}"
+                        + (f" ({conta(int(sp_aperte['scadute']), 'già scaduta', 'già scadute')})" if int(sp_aperte["scadute"]) else "")))
     amm_aperte = int(leggi_df("SELECT COUNT(*) AS n FROM provvedimenti_disciplinari WHERE tipo = 'AMMENDA' AND spesa_id IS NULL AND importo IS NOT NULL")["n"].iloc[0])
     if amm_aperte:
-        da_fare.append(("convocazioni", f"⚖️ {amm_aperte} ammende da registrare come debito (scheda Disciplina)"))
-    if not df_cert_alert.empty:
-        da_fare.append(("soci", f"🚑 {len(df_cert_alert)} certificati medici mancanti, scaduti o in scadenza (elenco più sotto)"))
+        da_fare.append(("convocazioni", f"⚖️ {conta(amm_aperte, 'ammenda', 'ammende')} da registrare come debito (scheda Disciplina)"))
+    if con_persone and not df_cert_alert.empty:
+        da_fare.append(("soci", f"🚑 {conta(len(df_cert_alert), 'certificato medico mancante, scaduto', 'certificati medici mancanti, scaduti')} o in scadenza (elenco più sotto)"))
     senza_conv = leggi_df(
         "SELECT e.data, e.avversario FROM eventi_squadra e WHERE e.tipo = 'PARTITA' AND e.data BETWEEN ? AND ? "
         "AND NOT EXISTS (SELECT 1 FROM presenze_evento p WHERE p.evento_id = e.id AND p.stato = 'CONVOCATO') ORDER BY e.data LIMIT 1",
         [today, (datetime.date.today() + datetime.timedelta(days=14)).strftime("%Y-%m-%d")])
-    if not senza_conv.empty:
+    if con_persone and not senza_conv.empty:
         r_sc = senza_conv.iloc[0]
         da_fare.append(("convocazioni", f"📣 Partita del {pd.to_datetime(r_sc['data']).strftime('%d/%m/%Y')}"
                         + (f" contro {r_sc['avversario']}" if r_sc["avversario"] else "") + " senza convocazione"))
     st.markdown("### ✅ Da fare")
     if not da_fare:
-        st.success("Niente di urgente: nessuna spesa da pagare, ammenda da registrare o certificato da sistemare.")
+        st.success("Niente di urgente: nessuna spesa da pagare, ammenda da registrare"
+                   + (" o certificato da sistemare." if con_persone else "."))
     for url_df, testo_df in da_fare:
         c_testo, c_link = st.columns([4, 1])
         c_testo.markdown(testo_df)
@@ -991,7 +1008,7 @@ def pagina_dashboard():
     if not vicine_sc:
         st.success(f"Nessuna scadenza fiscale nei prossimi {scadenze.GIORNI_PREAVVISO} giorni.")
     for s in vicine_sc:
-        testo_sc = f"**{s['scadenza']:%d/%m/%Y}** – {s['cosa']}" + (f": **€ {s['importo']:,.2f}**" if s["importo"] is not None else "")
+        testo_sc = f"**{s['scadenza']:%d/%m/%Y}** – {s['cosa']}" + (f": **{solleciti.euro(s['importo'])}**" if s["importo"] is not None else "")
         if s["scadenza"] < oggi_sc:
             st.error(f"⛔ Scaduta, ancora da versare: {testo_sc}")
         elif (s["scadenza"] - oggi_sc).days <= 15:
@@ -1005,7 +1022,7 @@ def pagina_dashboard():
     incassati_398 = proventi_commerciali_soglia_398(oggi_sc.year)
     quota_soglia = incassati_398 / scadenze.SOGLIA_398
     st.progress(min(max(quota_soglia, 0.0), 1.0),
-                text=f"Regime 398: proventi commerciali {oggi_sc.year} (fatture emesse o incassi) € {incassati_398:,.2f} su € {scadenze.SOGLIA_398:,.0f} ({quota_soglia:.1%})")
+                text=f"Regime 398: proventi commerciali {oggi_sc.year} (fatture emesse o incassi) {solleciti.euro(incassati_398)} su {solleciti.euro(scadenze.SOGLIA_398, 0)} ({f'{quota_soglia:.1%}'.replace('.', ',')})")
     if quota_soglia >= 1:
         st.error("⛔ Soglia del regime 398 superata: dal mese successivo si applica il regime ordinario. Contatta subito il commercialista.")
     elif quota_soglia >= 0.8:
@@ -1013,17 +1030,22 @@ def pagina_dashboard():
 
     st.divider()
     st.markdown("### 📊 Numeri principali")
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Anagrafiche Attive", int(num_tesserati), f"{int(num_giocatori)} giocano", delta_color="off")
+    if con_persone:
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Anagrafiche Attive", int(num_tesserati), f"{int(num_giocatori)} giocano", delta_color="off")
+    else:
+        k2, k3, k4 = st.columns(3)
     ini_dash, fin_dash, etich_dash = esercizio_corrente()
     df_tess_dash, df_vers_dash = dati_quote(ini_dash, fin_dash)
     da_incassare_dash = quote.situazione_quote(df_tess_dash, parametri_esercizio(etich_dash), df_vers_dash)["Da versare (€)"].clip(lower=0).sum()
-    k2.metric(f"Quote Incassate ({current_year})", f"€ {tot_quote:,.2f}",
-              f"€ {da_incassare_dash:,.2f} da incassare (stagione {etich_dash})" if da_incassare_dash else None, delta_color="off")
-    k3.metric(f"Ricavi Sponsor 398 ({current_year})", f"€ {tot_sponsor:,.2f}")
-    k4.metric("IVA 398 ancora da versare", f"€ {iva_50_versare:,.2f}",
-              f"su € {debito_iva:,.2f} di IVA delle fatture non ancora chiusa con F24" if debito_iva > 0 else None, delta_color="off")
+    k2.metric(f"Quote Incassate ({current_year})", solleciti.euro(tot_quote),
+              f"{solleciti.euro(da_incassare_dash)} da incassare (stagione {etich_dash})" if da_incassare_dash else None, delta_color="off")
+    k3.metric(f"Ricavi Sponsor 398 ({current_year})", solleciti.euro(tot_sponsor))
+    k4.metric("IVA 398 ancora da versare", solleciti.euro(iva_50_versare),
+              f"su {solleciti.euro(debito_iva)} di IVA delle fatture non ancora chiusa con F24" if debito_iva > 0 else None, delta_color="off")
 
+    if not con_persone:
+        return
     st.divider()
     st.markdown("### 🚑 Certificati medici (solo tesserati che giocano)")
     st.caption("Chi non svolge attività sportiva (es. dirigenti che non giocano) non ha l'obbligo del certificato e non compare qui.")
@@ -1036,24 +1058,29 @@ def pagina_dashboard():
         if n_mancanti or n_scaduti:
             st.error(f"⛔ Non schierabili in gara: **{n_mancanti}** senza certificato, **{n_scaduti}** con certificato scaduto.")
         if n_in_scadenza:
-            st.warning(f"⏰ **{n_in_scadenza}** certificati scadono nei prossimi 30 giorni.")
+            st.warning(f"⏰ **{n_in_scadenza}** " + ("certificato scade" if n_in_scadenza == 1 else "certificati scadono") + " nei prossimi 30 giorni.")
         with st.expander(f"📋 Elenco dei tesserati ({len(df_cert_alert)})"):
             elenco_cert = df_cert_alert.drop(columns=["telefono", "email"]).copy()
+            elenco_cert["Categoria"] = elenco_cert["Categoria"].map(nome_squadra)
+            elenco_cert["Scadenza"] = [pd.Timestamp(d).strftime("%d/%m/%Y") if qualifiche.testo(d) else "—" for d in elenco_cert["Scadenza"]]
+            for colonna in ("Tipo", "Idoneità"):
+                elenco_cert[colonna] = [qualifiche.testo(v).replace("_", " ").capitalize() or "—" for v in elenco_cert[colonna]]
             elenco_cert.insert(1, "Situazione", [
                 "Mancante" if m else ("Scaduto" if str(d) < today else "In scadenza")
                 for m, d in zip(senza_data, df_cert_alert["Scadenza"].fillna(""))])
             st.dataframe(elenco_cert, width="stretch", hide_index=True)
         with st.expander(f"📣 Avvisi da inviare ({len(df_cert_alert)}): messaggio pronto per WhatsApp o email"):
             modello_cert = leggi_impostazione("testo_avviso_certificato", solleciti.TESTO_CERTIFICATO)
-            with st.form("form_testo_certificato"):
-                nuovo_modello_cert = st.text_area("Testo del messaggio", value=modello_cert, height=100)
-                st.caption("Parole tra graffe sostituite in automatico: " +
-                           "; ".join(f"{k} = {v}" for k, v in solleciti.SEGNAPOSTO_CERTIFICATO.items()))
-                if st.form_submit_button("💾 Salva il testo"):
-                    with db_write() as w_conn:
-                        salva_impostazioni(w_conn, {"testo_avviso_certificato": nuovo_modello_cert.strip() or solleciti.TESTO_CERTIFICATO})
-                    st.session_state["flash"] = "Testo degli avvisi sui certificati salvato."
-                    st.rerun()
+            if puo_salvare():
+                with st.form("form_testo_certificato"):
+                    nuovo_modello_cert = st.text_area("Testo del messaggio", value=modello_cert, height=100)
+                    st.caption("Parole tra graffe sostituite in automatico: " +
+                               "; ".join(f"{k} = {v}" for k, v in solleciti.SEGNAPOSTO_CERTIFICATO.items()))
+                    if st.form_submit_button("💾 Salva il testo"):
+                        with db_write() as w_conn:
+                            salva_impostazioni(w_conn, {"testo_avviso_certificato": nuovo_modello_cert.strip() or solleciti.TESTO_CERTIFICATO})
+                        st.session_state["flash"] = "Testo degli avvisi sui certificati salvato."
+                        st.rerun()
             for _, r in df_cert_alert.iterrows():
                 scad_r = r["Scadenza"] if pd.notna(r["Scadenza"]) and r["Scadenza"] else ""
                 testo_cert = solleciti.componi_certificato(modello_cert, r["Tesserato"], scad_r, today, NOME_SOCIETA)
@@ -1082,6 +1109,10 @@ def ripristina_scelta(chiave, predefinita):
     if st.session_state.get(chiave) is None:
         st.session_state[chiave] = st.session_state.get(chiave + "__u", predefinita)
 
+def puo_salvare():
+    """False per i profili in sola lettura: moduli e pulsanti che salvano non si mostrano."""
+    return utenti.puo_scrivere(utente_corrente()["ruolo"])
+
 def scheda_attiva(etichette, chiave):
     """Selettore di schede che ricorda dove sei, anche dopo un salvataggio o se il telefono ricarica la pagina (la scheda resta nell'indirizzo).
     Al posto di st.tabs, che su telefono può tornare alla prima scheda. Si mostra solo il contenuto della scheda scelta."""
@@ -1099,6 +1130,14 @@ def scheda_attiva(etichette, chiave):
     return scelta
 
 
+def avviso_presidente(conn, carica):
+    """Dopo aver segnato un Presidente: avviso (in coda al messaggio di salvataggio) se ne risulta già un altro."""
+    if carica != "Presidente":
+        return ""
+    testo = incarichi.avviso_presidenti([r[0] for r in conn.execute(incarichi.SQL_PRESIDENTI).fetchall()])
+    return f" ⚠️ {testo}" if testo else ""
+
+
 def scheda_storico_incarichi():
     """Archivio delle cariche nel consiglio direttivo, con le date: la carica in corso segue quella scritta nella scheda della persona."""
     st.markdown("#### 🏛️ Storico degli incarichi")
@@ -1109,7 +1148,18 @@ def scheda_storico_incarichi():
     if vista.empty:
         st.info("Nessun incarico registrato.")
     else:
-        st.dataframe(vista, width="stretch", hide_index=True)
+        # Due tabelle, perché su telefono tutto stia in larghezza: in carica oggi (basta il «Dal») e conclusi (periodo in una colonna sola)
+        aperti_vista = vista["Al"] == "in corso"
+        breve = lambda d: d[:6] + d[8:] if d[2:3] == "/" else d  # anno a due cifre
+        periodo = vista.assign(Periodo=[f"{breve(d)} – {breve(a)}" for d, a in zip(vista["Dal"], vista["Al"])])
+        for titolo, parte, colonne in (("**In carica**", periodo[aperti_vista], ["Incarico", "Persona", "Dal", "Note"]),
+                                       ("**Incarichi conclusi**", periodo[~aperti_vista], ["Incarico", "Persona", "Periodo", "Note"])):
+            if not parte.empty:
+                st.markdown(titolo)
+                st.dataframe(parte, width="stretch", hide_index=True, column_order=colonne)
+        doppio = incarichi.avviso_presidenti(leggi_df(incarichi.SQL_PRESIDENTI)["denominazione"].tolist())
+        if doppio:
+            st.warning(f"⚠️ {doppio}")
         st.download_button("📥 Scarica lo storico (.xlsx)", excel_da_fogli([("Storico incarichi", vista)], f"{NOME_SOCIETA} · Storico degli incarichi"),
                            file_name="storico_incarichi.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     if not utenti.puo_scrivere(utente_corrente()["ruolo"]):
@@ -1154,7 +1204,10 @@ def scheda_storico_incarichi():
         in_corso = data_di(r["al"]) is None
         with st.form(f"inc_correggi_{rid}"):
             m1, m2 = st.columns(2)
-            nuovo_dal = m1.date_input("Data di inizio (vuota = da completare)", value=data_di(r["dal"]), min_value=minima, format="DD/MM/YYYY", key=f"inc_dal_{rid}")
+            # value=None e valore messo a parte: solo così il campo si può svuotare
+            chiave_dal = f"inc_dal_{rid}_{qualifiche.testo(r['dal'])}"
+            st.session_state.setdefault(chiave_dal, data_di(r["dal"]))
+            nuovo_dal = m1.date_input("Data di inizio (vuota = da completare)", value=None, min_value=minima, format="DD/MM/YYYY", key=chiave_dal)
             nuovo_al = None if in_corso else m2.date_input("Data di fine", value=data_di(r["al"]), min_value=minima, format="DD/MM/YYYY", key=f"inc_al_{rid}")
             nuove_note = st.text_input("Note", value=qualifiche.testo(r["note"]), key=f"inc_note_{rid}")
             if st.form_submit_button("💾 Salva la correzione"):
@@ -1169,12 +1222,16 @@ def scheda_storico_incarichi():
                                         nuove_note.strip() or None, rid])
                     st.session_state["flash"] = "Storico corretto."
                     st.rerun()
-        if not in_corso and st.button("🗑️ Elimina la riga", key=f"inc_elimina_{rid}"):
-            with db_write() as w_conn:
-                w_conn.execute("DELETE FROM incarichi WHERE id = ?", [rid])
-            st.session_state.pop("inc_riga", None)
-            st.session_state["flash"] = "Riga eliminata dallo storico."
-            st.rerun()
+        if in_corso:
+            return
+        with st.popover("🗑️ Elimina la riga"):
+            st.markdown("La riga sparisce dallo storico e non si può recuperare.")
+            if st.button("Sì, elimina la riga", key=f"inc_elimina_{rid}", type="primary"):
+                with db_write() as w_conn:
+                    w_conn.execute("DELETE FROM incarichi WHERE id = ?", [rid])
+                st.session_state.pop("inc_riga", None)
+                st.session_state["flash"] = "Riga eliminata dallo storico."
+                st.rerun()
 
 
 def pagina_soci():
@@ -1251,6 +1308,7 @@ def pagina_soci():
                 st.info("Nessun tesserato presente.")
             else:
                 df_gioca = df_gioca.copy()
+                df_gioca["Categoria"] = df_gioca["Categoria"].map(nome_squadra)
                 df_gioca.insert(3, "Ruoli", [qualifiche.descrizione(*v) for v in zip(
                     df_gioca.pop("carica"), df_gioca.pop("ruolo_campo"), df_gioca.pop("ruolo_staff"))])
                 df_gioca["Gioca"] = df_gioca["Gioca"].astype(bool)
@@ -1298,7 +1356,7 @@ def pagina_soci():
 
                 st.markdown("**⚽ Nello sport**")
                 c4, c5, c6 = st.columns(3)
-                categoria = c4.selectbox("Categoria / Inquadramento", CATEGORIE_LISTA)
+                categoria = c4.selectbox("Categoria / Inquadramento", CATEGORIE_LISTA, format_func=nome_squadra)
                 ruolo_campo = scegli_qualifica(c5, "ruolo_campo", vuoto="Da completare")
                 ruolo_staff = scegli_qualifica(c6, "ruolo_staff")
                 gioca = st.checkbox("⚽ Gioca / svolge attività sportiva (certificato medico obbligatorio)", value=True)
@@ -1332,6 +1390,7 @@ def pagina_soci():
                                      float(quota), int(gioca), int(socio_altrove)]
                                 )
                                 incarichi.registra_carica(w_conn, anag_id, carica)
+                                avviso_pres = avviso_presidente(w_conn, carica)
 
                                 if data_scad:
                                     w_conn.execute(
@@ -1340,7 +1399,7 @@ def pagina_soci():
                                         [int(anag_id), str(data_ril or ""), str(data_scad), str(medico).strip()]
                                     )
 
-                            st.session_state["flash"] = f"Anagrafica '{nome}' salvata con successo!"
+                            st.session_state["flash"] = f"Anagrafica '{nome}' salvata con successo!" + avviso_pres
                             st.rerun()
                         except Exception as ex:
                             st.error(f"Errore durante l'inserimento dell'anagrafica: {ex}")
@@ -1376,7 +1435,7 @@ def pagina_soci():
                     }
                     categoria_nuovi = "PRIMA_SQUADRA"
                     if opzioni["nuovi"]:
-                        categoria_nuovi = st.selectbox("Categoria per i nuovi tesserati", CATEGORIE_LISTA, index=CATEGORIE_LISTA.index("PRIMA_SQUADRA"))
+                        categoria_nuovi = st.selectbox("Categoria per i nuovi tesserati", CATEGORIE_LISTA, index=CATEGORIE_LISTA.index("PRIMA_SQUADRA"), format_func=nome_squadra)
 
                     inattivare_ids = []
                     if solo_gestionale:
@@ -1611,7 +1670,7 @@ def pagina_soci():
                     st.markdown("**⚽ Nello sport**")
                     sp1, sp2, sp3 = st.columns(3)
                     cat_idx = CATEGORIE_LISTA.index(cur_cat) if cur_cat in CATEGORIE_LISTA else 0
-                    e_categoria = sp1.selectbox("Categoria / Inquadramento", CATEGORIE_LISTA, index=cat_idx)
+                    e_categoria = sp1.selectbox("Categoria / Inquadramento", CATEGORIE_LISTA, index=cat_idx, format_func=nome_squadra)
                     e_campo = scegli_qualifica(sp2, "ruolo_campo", cur_campo, vuoto="Da completare")
                     e_staff = scegli_qualifica(sp3, "ruolo_staff", cur_staff)
                     e_gioca = st.checkbox("⚽ Gioca / svolge attività sportiva (certificato medico obbligatorio)", value=cur_gioca)
@@ -1698,6 +1757,7 @@ def pagina_soci():
 
                                 if carica_cambiata:
                                     incarichi.registra_carica(w_conn, selected_anag_id, e_carica, e_carica_dal.isoformat())
+                                avviso_pres = avviso_presidente(w_conn, e_carica)
 
                                 if e_data_scad:
                                     if has_cert:
@@ -1714,7 +1774,10 @@ def pagina_soci():
                                             [int(selected_anag_id), str(e_data_ril or ""), str(e_data_scad), str(e_medico).strip()]
                                         )
 
-                            st.session_state["flash"] = f"Scheda di '{e_nome}' aggiornata con successo!" + (f" ⚠️ {avviso_cap}" if avviso_cap else "")
+                            avviso_data = (" ⚠️ La data in «Carica dal» non è stata usata perché la carica non è cambiata: per correggere la data di inizio "
+                                           "vai in «Storico incarichi»." if not carica_cambiata and e_carica_dal and e_carica_dal != datetime.date.today() else "")
+                            st.session_state["flash"] = (f"Scheda di '{e_nome}' aggiornata con successo!" + (f" ⚠️ {avviso_cap}" if avviso_cap else "")
+                                                         + avviso_data + avviso_pres)
                             st.rerun()
                         except Exception as ex_edit:
                             st.error(f"Errore durante l'aggiornamento della scheda: {ex_edit}")
@@ -1843,7 +1906,7 @@ def pagina_parametri():
                 st.session_state["flash"] = f"Valori copiati dalla stagione {es_prec_par}: controllali."
                 st.rerun()
 
-        squadre = {quote.TUTTE: "Tutte le squadre"} | {c: c.replace("_", " ").title() for c in CATEGORIE_LISTA}
+        squadre = {quote.TUTTE: "Tutte le squadre"} | {c: nome_squadra(c) for c in CATEGORIE_LISTA}
         cat_par = st.selectbox("Valori per", list(squadre), format_func=squadre.get,
                                help="Imposta prima i valori per tutte le squadre; per una squadra con importi diversi sceglila qui e salva i suoi valori.")
         specifici = df_par[df_par["categoria"].fillna("") == cat_par] if not df_par.empty else df_par
@@ -1893,9 +1956,9 @@ def pagina_parametri():
     if scheda_tariffe == schede_tariffe[1]:
         df_sit = quote.situazione_quote(df_tess_par, df_par, df_vers_par)
         q1, q2, q3 = st.columns(3)
-        q1.metric("Quote dovute", f"€ {df_sit['Dovuto (€)'].sum():,.2f}")
-        q2.metric("Versate", f"€ {df_sit['Versato (€)'].sum():,.2f}")
-        q3.metric("Da incassare", f"€ {df_sit['Da versare (€)'].clip(lower=0).sum():,.2f}")
+        q1.metric("Quote dovute", solleciti.euro(df_sit['Dovuto (€)'].sum()))
+        q2.metric("Versate", solleciti.euro(df_sit['Versato (€)'].sum()))
+        q3.metric("Da incassare", solleciti.euro(df_sit['Da versare (€)'].clip(lower=0).sum()))
         solo_da_pagare = st.checkbox("Mostra solo chi deve ancora pagare", value=False)
         vista_sit = df_sit[df_sit["Da versare (€)"] > 0] if solo_da_pagare else df_sit
         st.dataframe(vista_sit.drop(columns=["anagrafica_id"]), width="stretch", hide_index=True)
@@ -1960,7 +2023,7 @@ def pagina_parametri():
     if scheda_tariffe == schede_tariffe[3]:
         df_costo = quote.costo_tesseramenti(df_tess_par, df_par)
         totale_costo = float(df_costo["Totale (€)"].sum()) if not df_costo.empty else 0.0
-        st.metric(f"Totale dovuto all'ente per la stagione {es_par}", f"€ {totale_costo:,.2f}")
+        st.metric(f"Totale dovuto all'ente per la stagione {es_par}", solleciti.euro(totale_costo))
         st.dataframe(df_costo.drop(columns=["Conto"]), width="stretch", hide_index=True)
         st.caption("Calcolato sui tesserati attivi di oggi e sui costi dei parametri. Iscrizione e cauzione sono contate una volta "
                    "per ogni squadra con tesserati (escluso lo staff).")
@@ -2008,14 +2071,14 @@ def pagina_parametri():
                             acc_fin = get_conto_id(w_conn, {"BONIFICO": "10.01.001", "POS": "10.01.001", "PAYPAL": "10.01.003"}.get(modo_pag, "10.01.002"))
                             righe_pag.append((acc_fin, "Pagamento all'ente", 0.0, totale_pag))
                             post_journal(w_conn, data_pag, f"Ente {es_par}", f"Pagamento all'ente di tesseramento, stagione {es_par}", "ISTITUZIONALE", righe_pag)
-                        st.session_state["flash"] = f"Pagamento di € {totale_pag:,.2f} registrato in prima nota."
+                        st.session_state["flash"] = f"Pagamento di {solleciti.euro(totale_pag)} registrato in prima nota."
                         st.rerun()
                     except Exception as ex_pag:
                         st.error(f"Errore nella registrazione: {ex_pag}")
 
         # Cauzione restituita a fine campionato, eventualmente meno multe e sanzioni trattenute
         saldo_cauzioni = saldi_conti_prima_del(datetime.date.today() + datetime.timedelta(days=1)).get(quote.CONTO_VOCE["CAUZIONE"], 0.0)
-        with st.expander(f"↩️ Restituzione cauzione (cauzioni versate ancora da recuperare: € {saldo_cauzioni:,.2f})"):
+        with st.expander(f"↩️ Restituzione cauzione (cauzioni versate ancora da recuperare: {solleciti.euro(saldo_cauzioni)})"):
             with st.form(f"restituzione_cauzione_{es_par}", clear_on_submit=True):
                 r1, r2, r3, r4 = st.columns(4)
                 data_rest = r1.date_input("Data", format="DD/MM/YYYY")
@@ -2038,7 +2101,7 @@ def pagina_parametri():
                                                        float(trattenuto), 0.0))
                                 righe_rest.append((get_conto_id(w_conn, quote.CONTO_VOCE["CAUZIONE"]), "Chiusura cauzione", 0.0, totale_rest))
                                 post_journal(w_conn, data_rest, "Cauzione", "Restituzione cauzione campionato", "ISTITUZIONALE", righe_rest)
-                            st.session_state["flash"] = f"Restituzione cauzione registrata (€ {rest:,.2f} restituiti, € {trattenuto:,.2f} trattenuti)."
+                            st.session_state["flash"] = f"Restituzione cauzione registrata ({solleciti.euro(rest)} restituiti, {solleciti.euro(trattenuto)} trattenuti)."
                             st.rerun()
                         except Exception as ex_rest:
                             st.error(f"Errore nella registrazione: {ex_rest}")
@@ -2524,7 +2587,7 @@ def pagina_ricevute():
                                                 versante_nome, versante_cf, nome_ric)
 
                         st.session_state["flash"] = (
-                            f"Ricevute N. {num_ric} (quota € {quota_ric:,.2f}) e N. {num_erog} (erogazione liberale € {erog_ric:,.2f}) emesse e contabilizzate."
+                            f"Ricevute N. {num_ric} (quota {solleciti.euro(quota_ric)}) e N. {num_erog} (erogazione liberale {solleciti.euro(erog_ric)}) emesse e contabilizzate."
                             if num_erog else f"Ricevuta N. {num_ric} emessa e contabilizzata con successo!") + " Il PDF si scarica dal registro qui sotto."
                         st.rerun()
                     except Exception as ex_ric:
@@ -2539,12 +2602,12 @@ def pagina_ricevute():
     df_sit_ric = quote.situazione_quote(df_tess_ric, parametri_esercizio(etich_ec), df_vers_ric)
     da_pagare = df_sit_ric[df_sit_ric["Da versare (€)"] > 0]
     if not da_pagare.empty:
-        with st.expander(f"📋 Quote della stagione {etich_ec} ancora da versare: {len(da_pagare)} persone, € {da_pagare['Da versare (€)'].sum():,.2f}"):
+        with st.expander(f"📋 Quote della stagione {etich_ec} ancora da versare: {len(da_pagare)} persone, {solleciti.euro(da_pagare['Da versare (€)'].sum())}"):
             st.dataframe(da_pagare.drop(columns=["anagrafica_id"]), width="stretch", hide_index=True)
             st.caption("Importi dai Parametri Stagione (o dalla quota personalizzata della persona), meno le ricevute emesse nell'esercizio.")
     df_res_soci = crediti_residui(etich_ec, ini_ec, fin_ec, "SOCIO")
     if not df_res_soci.empty:
-        with st.expander(f"💰 Quote degli esercizi precedenti da incassare (esercizio {etich_ec}): € {df_res_soci['residuo'].clip(lower=0).sum():,.2f}"):
+        with st.expander(f"💰 Quote degli esercizi precedenti da incassare (esercizio {etich_ec}): {solleciti.euro(df_res_soci['residuo'].clip(lower=0).sum())}"):
             st.caption("Crediti inseriti nell'apertura dell'esercizio, meno le ricevute emesse come «incasso di una quota degli esercizi precedenti».")
             st.dataframe(df_res_soci.rename(columns={"denominazione": "Socio", "iniziale": "Credito iniziale (€)", "incassato": "Incassato (€)",
                                                      "residuo": "Da incassare (€)"}).drop(columns=["anagrafica_id", "addebitato"]),
@@ -2561,9 +2624,13 @@ def pagina_ricevute():
         JOIN anagrafiche a ON r.anagrafica_id = a.id
         ORDER BY r.id DESC
         """)
-    st.dataframe(df_ric.drop(columns=["id", "telefono", "email"]), width="stretch", hide_index=True)
+    vista_ric = df_ric.drop(columns=["id", "telefono", "email"]).copy()
+    vista_ric["Data"] = pd.to_datetime(vista_ric["Data"], errors="coerce")  # resta una data: la colonna si ordina bene
+    vista_ric["Pagato da"] = vista_ric["Pagato da"].fillna("")
+    vista_ric["Pagamento"] = [PAGAMENTI.get(p, qualifiche.testo(p)) for p in vista_ric["Pagamento"]]
+    st.dataframe(vista_ric, width="stretch", hide_index=True, column_config={"Data": st.column_config.DateColumn(format="DD/MM/YYYY")})
     if not df_ric.empty:
-        etichette_ric = {f"N. {r['N. Ricevuta']} · {r['Socio']} · € {float(r['Importo (€)']):,.2f}": int(r["id"]) for _, r in df_ric.iterrows()}
+        etichette_ric = {f"N. {r['N. Ricevuta']} · {r['Socio']} · {solleciti.euro(float(r['Importo (€)']))}": int(r["id"]) for _, r in df_ric.iterrows()}
         scelta_ric = st.selectbox("Ricevuta da stampare o inviare", list(etichette_ric), key="ric_pdf_sel")
         if mancanti_soc:
             st.caption("⚠️ Completa i dati dell'associazione (in alto) prima di consegnare le ricevute: " + ", ".join(mancanti_soc) + ".")
@@ -2696,8 +2763,6 @@ def azioni_ricevute(ricevute, nome, telefono, email, chiave):
 # ---------------------------------------------------------
 # 3-bis. NUOVO TESSERAMENTO (pensato per il telefono: una colonna, solo i dati che servono al campo)
 # ---------------------------------------------------------
-ETICHETTE_SQUADRE = {"PRIMA_SQUADRA": "Prima squadra", "JUNIORES": "Juniores", "ALLIEVI": "Allievi", "GIOVANISSIMI": "Giovanissimi",
-                     "SCUOLA_CALCIO": "Scuola calcio", "STAFF": "Staff"}
 # tipo di tesseramento -> (tipo tessera, gioca, socio di un'altra società)
 TIPI_TESSERAMENTO = {"Atleta": ("A", True, False), "Dirigente": ("D", False, False), "Dirigente che gioca": ("D/A", True, False),
                      "Socio di un'altra società (qui solo scheda attività)": (None, True, True)}
@@ -2813,6 +2878,7 @@ def pagina_tesseramento():
     causale = "Quota Iscrizione e Frequenza Campionato" if socio_altrove else "Quota Associativa Annua"
     dettaglio = f"Anno {oggi.year}"
     num_ric = f"{prossimo_numero('ricevute_istituzionali', 'numero_ricevuta', 'data_emissione', str(oggi.year))}/{oggi.year}"
+    avviso_pres = ""
     try:
         quota_ric, erog_ric, num_erog = (dividi_incasso(aid, oggi, num_ric, causale, importo, False, not parametri_t.empty, da_versare)
                                          if incassa else (0.0, 0.0, None))
@@ -2829,6 +2895,7 @@ def pagina_tesseramento():
                     [int(aid), matricola.strip() or None, tipo_tessera, squadra, carica, ruolo_campo, ruolo_staff, str(oggi),
                      int(gioca), int(socio_altrove)])
                 incarichi.registra_carica(w_conn, aid, carica)
+                avviso_pres = avviso_presidente(w_conn, carica)
                 if data_scad:
                     w_conn.execute(
                         "INSERT INTO certificati_medici (anagrafica_id, tipo, data_rilascio, data_scadenza, medico_certificatore, stato_idoneita) "
@@ -2848,7 +2915,7 @@ def pagina_tesseramento():
         return
     parti = [f"{nome}: " + ("tesseramento salvato" if nuova else "dati aggiornati")]
     parti += [f"ricevuta n. {n} di {solleciti.euro(i)}" for _, n, _, i in ricevute]
-    st.session_state["esito_tesseramento"] = {"messaggio": ", ".join(parti) + ".", "ricevute": ricevute, "nome": nome,
+    st.session_state["esito_tesseramento"] = {"messaggio": ", ".join(parti) + "." + avviso_pres, "ricevute": ricevute, "nome": nome,
                                               "telefono": telefono, "email": email}
     st.rerun()
 
@@ -2957,7 +3024,7 @@ def pagina_sponsor():
                         w_conn.execute(
                             "INSERT INTO incassi_sponsor (sponsor_id, data_incasso, importo, modalita_pagamento, riferimento, movimento_id) VALUES (?, ?, ?, ?, ?, ?)",
                             [int(spon_dict[spon_inc]), str(data_inc), float(importo_inc), modo_inc, rif_inc.strip() or None, mov_id])
-                    st.session_state["flash"] = f"Incasso di € {importo_inc:,.2f} da {spon_inc} registrato."
+                    st.session_state["flash"] = f"Incasso di {solleciti.euro(importo_inc)} da {spon_inc} registrato."
                     st.rerun()
                 except Exception as ex_inc:
                     st.error(f"Errore durante la registrazione dell'incasso: {ex_inc}")
@@ -3145,8 +3212,8 @@ def pagina_lavoro_sportivo():
                                     [coll_id, str(data_erog), str(causale_c).strip(), float(importo_lordo), float(new_prog), float(new_prog), float(rit_inps), float(rit_irpef), float(importo_netto), mov_comp]
                                 )
 
-                            st.session_state["flash"] = (f"Compenso erogato! Netto a pagare: € {importo_netto:.2f}, INPS a carico della società (stima): "
-                                                         f"€ {stima['inps_societa']:.2f} (Progressivo {anno_erog}: € {new_prog:.2f})")
+                            st.session_state["flash"] = (f"Compenso erogato! Netto a pagare: {solleciti.euro(importo_netto)}, INPS a carico della società (stima): "
+                                                         f"{solleciti.euro(stima['inps_societa'])} (Progressivo {anno_erog}: {solleciti.euro(new_prog)})")
                             st.rerun()
                         except Exception as ex_comp:
                             st.error(f"Errore durante l'erogazione del compenso: {ex_comp}")
@@ -3164,7 +3231,7 @@ def pagina_lavoro_sportivo():
             saldi_rit = saldi_conti_prima_del(datetime.date.today() + datetime.timedelta(days=1))
             da_versare_irpef = round(-saldi_rit.get("20.02.003", 0.0), 2) + 0.0  # + 0.0 evita «-0,00»
             da_versare_inps = round(-saldi_rit.get("20.02.004", 0.0), 2) + 0.0
-            with st.expander(f"🏦 Ritenute e contributi da versare (F24): IRPEF € {da_versare_irpef:,.2f} · INPS € {da_versare_inps:,.2f}"):
+            with st.expander(f"🏦 Ritenute e contributi da versare (F24): IRPEF {solleciti.euro(da_versare_irpef)} · INPS {solleciti.euro(da_versare_inps)}"):
                 st.caption("Importi accumulati dai compensi registrati e non ancora versati. Il versamento si fa con F24 (di norma entro il 16 del mese "
                            "successivo al pagamento): i codici tributo e le scadenze vanno confermati con il consulente del lavoro.")
                 with st.form("versamento_f24", clear_on_submit=True):
@@ -3187,7 +3254,7 @@ def pagina_lavoro_sportivo():
                                         righe_f24.append((get_conto_id(w_conn, "20.02.004"), "Versamento contributi INPS", float(vers_inps), 0.0))
                                     righe_f24.append((get_conto_id(w_conn, CONTI_PAGAMENTO_COMPENSI[conto_f24]), "Pagamento F24", 0.0, tot_f24))
                                     post_journal(w_conn, data_f24, "F24", "Versamento ritenute e contributi collaboratori sportivi", "ISTITUZIONALE", righe_f24)
-                                st.session_state["flash"] = f"Versamento F24 di € {tot_f24:,.2f} registrato in prima nota."
+                                st.session_state["flash"] = f"Versamento F24 di {solleciti.euro(tot_f24)} registrato in prima nota."
                                 st.rerun()
                             except Exception as ex_f24:
                                 st.error(f"Errore nella registrazione del versamento: {ex_f24}")
@@ -3197,7 +3264,7 @@ def pagina_lavoro_sportivo():
     if scheda_collab == schede_collab[2]:
         st.markdown("#### 📊 Compensi dell'anno per collaboratore")
         st.caption("Anno solare (dal 1° gennaio al 31 dicembre), come per la Certificazione Unica. "
-                   f"Nessun contributo INPS fino a € {ls.FRANCHIGIA_INPS:,.0f} e nessuna IRPEF fino a € {ls.FRANCHIGIA_IRPEF:,.0f} all'anno. "
+                   f"Nessun contributo INPS fino a {solleciti.euro(ls.FRANCHIGIA_INPS, 0)} e nessuna IRPEF fino a {solleciti.euro(ls.FRANCHIGIA_IRPEF, 0)} all'anno. "
                    "Contributi e ritenute sono una stima da verificare con il consulente del lavoro; le soglie valgono sul totale "
                    "dei compensi sportivi che la persona riceve nell'anno anche da altre società, qui si contano solo i nostri.")
         anni_comp = leggi_df("SELECT DISTINCT strftime('%Y', data_erogazione) AS anno FROM compensi_sportivi WHERE data_erogazione IS NOT NULL")
@@ -3213,11 +3280,11 @@ def pagina_lavoro_sportivo():
             st.info("Nessun collaboratore registrato.")
         else:
             t1, t2, t3, t4, t5 = st.columns(5)
-            t1.metric("Lordo", f"€ {df_riep['Lordo (€)'].sum():,.2f}")
-            t2.metric("Ritenute INPS", f"€ {df_riep['Ritenute INPS (€)'].sum():,.2f}")
-            t3.metric("Ritenute IRPEF", f"€ {df_riep['Ritenute IRPEF (€)'].sum():,.2f}")
-            t4.metric("Netto pagato", f"€ {df_riep['Netto (€)'].sum():,.2f}")
-            t5.metric("INPS a carico società", f"€ {df_riep['INPS a carico società (stima €)'].sum():,.2f}")
+            t1.metric("Lordo", solleciti.euro(df_riep['Lordo (€)'].sum()))
+            t2.metric("Ritenute INPS", solleciti.euro(df_riep['Ritenute INPS (€)'].sum()))
+            t3.metric("Ritenute IRPEF", solleciti.euro(df_riep['Ritenute IRPEF (€)'].sum()))
+            t4.metric("Netto pagato", solleciti.euro(df_riep['Netto (€)'].sum()))
+            t5.metric("INPS a carico società", solleciti.euro(df_riep['INPS a carico società (stima €)'].sum()))
             st.dataframe(df_riep, width="stretch", hide_index=True)
             df_det = leggi_df(
                 "SELECT a.denominazione AS Collaboratore, c.data_erogazione AS Data, c.causale AS Causale, c.importo_lordo AS 'Lordo (€)', "
@@ -3261,7 +3328,7 @@ def pagina_lavoro_sportivo():
                                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                                     [int(a_dict[atleta_sel]), str(data_partita), str(incontro).strip(), str(luogo).strip(), float(km), float(tariffa_aci), float(spese_doc), float(tot_rimborso)]
                                 )
-                            st.session_state["flash"] = f"Rimborso trasferta di € {tot_rimborso:.2f} registrato per {atleta_sel}!"
+                            st.session_state["flash"] = f"Rimborso trasferta di {solleciti.euro(tot_rimborso)} registrato per {atleta_sel}!"
                             st.rerun()
                         except Exception as ex_r:
                             st.error(f"Errore durante il salvataggio del rimborso: {ex_r}")
@@ -3269,6 +3336,282 @@ def pagina_lavoro_sportivo():
 # ---------------------------------------------------------
 # 7. PRIMA NOTA & RENDICONTO ASD
 # ---------------------------------------------------------
+def moduli_prima_nota():
+    """Nuova registrazione, correzione o eliminazione e pagamento di una spesa."""
+    with st.expander("➕ Nuova registrazione manuale", expanded=True):
+        df_pdc = leggi_df("SELECT id, codice || ' - ' || nome as conto FROM piano_dei_conti WHERE livello = 3 ORDER BY codice")
+
+        pdc_dict = {row["conto"]: int(row["id"]) for _, row in df_pdc.iterrows()}
+
+        scelte_rm = ["💸 Spesa pagata", "💰 Incasso", "🔁 Spostamento tra banca, cassa e PayPal", "📐 Altro (conti DARE e AVERE)"]
+        ripristina_scelta("pn_rm_tipo", scelte_rm[0])
+        tipo_rm = st.segmented_control("Cosa vuoi registrare?", scelte_rm, key="pn_rm_tipo") or scelte_rm[0]
+        st.session_state["pn_rm_tipo__u"] = tipo_rm
+        LIQUIDI_RM = {"Banca": "10.01.001", "Cassa contanti": "10.01.002", "PayPal": "10.01.003"}
+        id_liquidi = {nome: int(df_pdc.loc[df_pdc["conto"].str.startswith(cod), "id"].iloc[0]) for nome, cod in LIQUIDI_RM.items()
+                      if df_pdc["conto"].str.startswith(cod).any()}
+        if not tipo_rm.startswith("📐"):
+            costi_ricavi = leggi_df("SELECT id, codice || ' - ' || nome AS conto FROM piano_dei_conti WHERE livello = 3 AND tipo = ? ORDER BY codice",
+                                    ["RICAVO" if tipo_rm.startswith("💰") else "COSTO"])
+            with st.form(f"pn_rm_{scelte_rm.index(tipo_rm)}", clear_on_submit=True):
+                g1, g2, g3 = st.columns(3)
+                data_g = g1.date_input("Data", format="DD/MM/YYYY")
+                importo_g = g2.number_input("Importo (€)", min_value=0.01, step=10.0)
+                doc_g = g3.text_input("Documento / riferimento", value="Scontrino" if tipo_rm.startswith("💸") else "")
+                descr_g = st.text_input("Descrizione", placeholder="Es. acquisto palloni, affitto campo, quota incassata in contanti…")
+                if tipo_rm.startswith("🔁"):
+                    h1, h2 = st.columns(2)
+                    da_g = h1.selectbox("Da (esce)", list(id_liquidi), key="pn_rm_da")
+                    a_g = h2.selectbox("A (entra)", [n for n in id_liquidi if n != da_g] or list(id_liquidi), key="pn_rm_a")
+                    conto_g = None
+                else:
+                    h1, h2 = st.columns(2)
+                    conto_g = h1.selectbox("Tipo di spesa" if tipo_rm.startswith("💸") else "Tipo di entrata", list(costi_ricavi["conto"]), index=None,
+                                           placeholder="Scrivi per cercare", key="pn_rm_conto")
+                    liquido_g = h2.selectbox("Pagata con" if tipo_rm.startswith("💸") else "Incassato su", list(id_liquidi), key="pn_rm_liq")
+                ambito_g = st.selectbox("Tipo di attività", list(ETICHETTE_ATTIVITA), format_func=ETICHETTE_ATTIVITA.get, key="pn_rm_ambito",
+                                        help="Istituzionale: attività dei soci (quote, spese sportive). Commerciale: sponsorizzazioni e pubblicità (regime 398/91).")
+                if st.form_submit_button("Salva la registrazione"):
+                    if tipo_rm.startswith("🔁"):
+                        if da_g == a_g:
+                            st.error("Scegli due conti diversi.")
+                            st.stop()
+                        righe_g = [(id_liquidi[a_g], descr_g.strip() or "Spostamento", float(importo_g), 0.0), (id_liquidi[da_g], descr_g.strip() or "Spostamento", 0.0, float(importo_g))]
+                        causale_g = descr_g.strip() or f"Spostamento da {da_g} a {a_g}"
+                    else:
+                        if conto_g is None:
+                            st.error("Scegli il tipo di " + ("spesa." if tipo_rm.startswith("💸") else "entrata."))
+                            st.stop()
+                        id_conto_g = int(costi_ricavi.loc[costi_ricavi["conto"] == conto_g, "id"].iloc[0])
+                        causale_g = descr_g.strip() or conto_g.split(" - ", 1)[-1]
+                        if tipo_rm.startswith("💸"):
+                            righe_g = [(id_conto_g, causale_g, float(importo_g), 0.0), (id_liquidi[liquido_g], causale_g, 0.0, float(importo_g))]
+                        else:
+                            righe_g = [(id_liquidi[liquido_g], causale_g, float(importo_g), 0.0), (id_conto_g, causale_g, 0.0, float(importo_g))]
+                    try:
+                        with db_write() as w_conn:
+                            post_journal(w_conn, data_g, doc_g.strip() or "Registrazione", causale_g, ambito_g, righe_g)
+                        st.session_state["flash"] = "Registrazione salvata in prima nota."
+                        st.rerun()
+                    except Exception as ex_g:
+                        st.error(f"Errore durante il salvataggio in Prima Nota: {ex_g}")
+            st.caption("Se la spesa è di un fornitore da pagare più avanti, usa la pagina «Spese e fornitori».")
+        else:
+            with st.form("nuova_prima_nota_manuale", clear_on_submit=True):
+                col1, col2, col3 = st.columns(3)
+                data_reg = col1.date_input("Data Registrazione")
+                num_doc = col2.text_input("N. Documento / Riferimento", value="Scontrino / Bonifico")
+                causale = col3.text_input("Causale Operazione", value="Pagamento affitto campo / Acquisto materiale")
+
+                tipo_att = st.selectbox("Tipo di attività", list(ETICHETTE_ATTIVITA), format_func=ETICHETTE_ATTIVITA.get)
+
+                col_d, col_a = st.columns(2)
+                conto_dare = col_d.selectbox("Conto DARE (Costo da addebitare o Cassa/Banca che riceve)", list(pdc_dict.keys()), key="dare_acc",
+                                             index=None, placeholder="Scrivi per cercare il conto")
+                importo_dare = col_d.number_input("Importo DARE (€)", min_value=0.01, step=10.0, key="dare_val")
+
+                conto_avere = col_a.selectbox("Conto AVERE (Cassa/Banca da cui si paga o Ricavo)", list(pdc_dict.keys()), key="avere_acc",
+                                              index=None, placeholder="Scrivi per cercare il conto")
+                importo_avere = col_a.number_input("Importo AVERE (€)", min_value=0.01, step=10.0, key="avere_val")
+
+                if st.form_submit_button("Salva Scrittura in Prima Nota"):
+                    if conto_dare is None or conto_avere is None:
+                        st.error("Scegli sia il conto DARE sia il conto AVERE.")
+                    elif conto_dare == conto_avere:
+                        st.error("I conti DARE e AVERE non possono essere identici.")
+                    elif round(importo_dare, 2) != round(importo_avere, 2):
+                        st.error("Gli importi DARE e AVERE devono essere perfettamente uguali.")
+                    else:
+                        try:
+                            righe_journal = [
+                                (int(pdc_dict[conto_dare]), str(causale).strip(), float(importo_dare), 0.0),
+                                (int(pdc_dict[conto_avere]), str(causale).strip(), 0.0, float(importo_avere))
+                            ]
+                            with db_write() as w_conn:
+                                post_journal(w_conn, data_reg, num_doc, causale, tipo_att, righe_journal)
+
+                            st.session_state["flash"] = "Scrittura di Prima Nota registrata con successo!"
+                            st.rerun()
+                        except Exception as ex_pn:
+                            st.error(f"Errore durante il salvataggio in Prima Nota: {ex_pn}")
+
+    with st.expander("✏️ Modifica o elimina una registrazione"):
+        st.caption("Scegli la registrazione dal numero (colonna «N° reg.» del giornale qui sotto), dalla data o dalla causale. "
+                   "Puoi cambiare data, documento, causale, conti e importi, aggiungere righe o toglierne una mettendo a zero "
+                   "dare e avere. Il totale DARE deve restare uguale al totale AVERE.")
+        df_mov = leggi_df(
+            "SELECT m.id, m.data_registrazione, m.numero_documento, m.causale, m.tipo_attivita, COALESCE(SUM(r.dare), 0) AS totale "
+            "FROM movimenti_prima_nota m LEFT JOIN righe_prima_nota r ON r.movimento_id = m.id "
+            "GROUP BY m.id ORDER BY m.data_registrazione DESC, m.id DESC LIMIT 1000")
+        if df_mov.empty:
+            st.info("Nessuna registrazione in prima nota.")
+        else:
+            filtro_mov = st.text_input("Cerca (causale, documento o numero)", key="pn_mod_cerca")
+            if filtro_mov.strip():
+                f_mov = filtro_mov.strip().lower()
+                df_mov = df_mov[df_mov.apply(lambda r: f_mov in f"{r['id']} {r['numero_documento']} {r['causale']}".lower(), axis=1)]
+            if df_mov.empty:
+                st.warning("Nessuna registrazione trovata.")
+            else:
+                etichette_mov = {
+                    f"N° {r.id} · {pd.to_datetime(r.data_registrazione, errors='coerce').strftime('%d/%m/%Y') if pd.notna(pd.to_datetime(r.data_registrazione, errors='coerce')) else r.data_registrazione}"
+                    f" · {r.numero_documento or '—'} · {r.causale} · {solleciti.euro(float(r.totale))}": int(r.id)
+                    for r in df_mov.itertuples()}
+                mov_sel = etichette_mov[st.selectbox("Registrazione", list(etichette_mov), key="pn_mod_sel")]
+                testata = df_mov[df_mov["id"] == mov_sel].iloc[0]
+                df_righe_mod = leggi_df(
+                    "SELECT r.sottoconto_id, r.descrizione, r.dare, r.avere FROM righe_prima_nota r WHERE r.movimento_id = ? ORDER BY r.id", [mov_sel])
+                collegamenti = leggi_df(
+                    "SELECT 'apertura' AS tipo, esercizio AS rif FROM aperture_esercizio WHERE movimento_id = ? "
+                    "UNION ALL SELECT 'incasso_sponsor', CAST(id AS TEXT) FROM incassi_sponsor WHERE movimento_id = ? "
+                    "UNION ALL SELECT 'spesa', CAST(id AS TEXT) FROM fatture_passive WHERE movimento_id = ? "
+                    "UNION ALL SELECT 'compenso', CAST(id AS TEXT) FROM compensi_sportivi WHERE movimento_id = ? "
+                    "UNION ALL SELECT 'f24', CAST(id AS TEXT) FROM versamenti_f24 WHERE movimento_id = ? "
+                    "UNION ALL SELECT 'pagamento_spesa', CAST(id AS TEXT) FROM fatture_passive WHERE movimento_pagamento_id = ? "
+                    "UNION ALL SELECT 'ricevuta', numero_ricevuta FROM ricevute_istituzionali WHERE numero_ricevuta = ? AND data_emissione = ? "
+                    "UNION ALL SELECT 'fattura', numero_fattura FROM fatture_sponsor_398 WHERE numero_fattura = ? AND data_fattura = ?",
+                    [mov_sel, mov_sel, mov_sel, mov_sel, mov_sel, mov_sel, str(testata["numero_documento"]), str(testata["data_registrazione"]),
+                     str(testata["numero_documento"]), str(testata["data_registrazione"])])
+                tipi_coll = set(collegamenti["tipo"])
+                if "apertura" in tipi_coll:
+                    st.info("È la scrittura di apertura dell'esercizio: si modifica da «📅 Fine anno» → «📂 Apertura e chiusura esercizio».")
+                else:
+                    if "ricevuta" in tipi_coll or "fattura" in tipi_coll:
+                        st.warning("Questa registrazione è nata da una ricevuta o da una fattura: qui cambi solo la contabilità, "
+                                   "il documento resta com'è. Se l'errore è nel documento, correggi anche quello.")
+                    if "compenso" in tipi_coll:
+                        st.warning("Questa registrazione è collegata a un compenso: se la modifichi, il compenso e il riepilogo annuale non cambiano; "
+                                   "se la elimini, viene eliminato anche il compenso.")
+                    if "spesa" in tipi_coll or "pagamento_spesa" in tipi_coll:
+                        st.warning("Questa registrazione è collegata al registro spese: se la modifichi, l'importo nel registro non cambia; "
+                                   "se la elimini, viene eliminata la spesa (o, per un pagamento, la spesa torna «da pagare»).")
+                    if "f24" in tipi_coll:
+                        st.warning("Questa registrazione è un versamento F24: se la modifichi, i codici tributo nella scheda «🧾 Versamenti F24» "
+                                   "non cambiano; se la elimini, viene eliminato anche il versamento.")
+                    if "incasso_sponsor" in tipi_coll:
+                        st.warning("Questa registrazione è collegata a un incasso da sponsor: se la modifichi, l'importo dell'incasso nella pagina Sponsor "
+                                   "non cambia; se la elimini, viene eliminato anche l'incasso.")
+                    conti_mod = {row["conto"]: int(row["id"]) for _, row in df_pdc.iterrows()}
+                    nomi_per_id = {v: k for k, v in conti_mod.items()}
+                    elenco_conti = list(conti_mod)
+                    km = f"pn_mod_{mov_sel}_"
+                    with st.form(f"modifica_movimento_{mov_sel}"):
+                        m1, m2, m3, m4 = st.columns([1, 1, 2, 1])
+                        data_m = m1.date_input("Data", value=pd.to_datetime(testata["data_registrazione"]).date(), format="DD/MM/YYYY", key=km + "data")
+                        doc_m = m2.text_input("Documento", value=str(testata["numero_documento"] or ""), key=km + "doc")
+                        causale_m = m3.text_input("Causale", value=str(testata["causale"] or ""), key=km + "causale")
+                        tipi_att = ["ISTITUZIONALE", "COMMERCIALE_398"]
+                        att_m = m4.selectbox("Tipo di attività", tipi_att, format_func=ETICHETTE_ATTIVITA.get, index=tipi_att.index(testata["tipo_attivita"]) if testata["tipo_attivita"] in tipi_att else 0,
+                                             key=km + "att")
+                        righe_input = []
+                        esistenti = list(df_righe_mod.itertuples())
+                        for i in range(len(esistenti) + 2):
+                            r_es = esistenti[i] if i < len(esistenti) else None
+                            c1, c2, c3, c4 = st.columns([3, 2, 1, 1])
+                            conto_def = nomi_per_id.get(int(r_es.sottoconto_id)) if r_es is not None else None
+                            opzioni_c = (["—"] if r_es is None else []) + elenco_conti
+                            conto_r = c1.selectbox(f"Conto riga {i + 1}", opzioni_c, index=opzioni_c.index(conto_def) if conto_def in opzioni_c else 0,
+                                                   key=f"{km}conto{i}", label_visibility="visible" if i == 0 else "collapsed")
+                            desc_r = c2.text_input(f"Descrizione riga {i + 1}", value=str(r_es.descrizione or "") if r_es is not None else "",
+                                                   key=f"{km}desc{i}", label_visibility="visible" if i == 0 else "collapsed")
+                            dare_r = c3.number_input(f"Dare riga {i + 1} (€)", min_value=0.0, step=10.0, value=float(r_es.dare or 0) if r_es is not None else 0.0,
+                                                     key=f"{km}dare{i}", label_visibility="visible" if i == 0 else "collapsed")
+                            avere_r = c4.number_input(f"Avere riga {i + 1} (€)", min_value=0.0, step=10.0, value=float(r_es.avere or 0) if r_es is not None else 0.0,
+                                                      key=f"{km}avere{i}", label_visibility="visible" if i == 0 else "collapsed")
+                            righe_input.append((conto_r, desc_r, dare_r, avere_r))
+                        st.caption("Le ultime due righe sono vuote: usale per aggiungere conti. Per togliere una riga metti a zero dare e avere.")
+                        if st.form_submit_button("💾 Salva le modifiche", type="primary"):
+                            righe_ok = [(conti_mod[c], d, round(float(da), 2), round(float(av), 2))
+                                        for c, d, da, av in righe_input if c != "—" and (da > 0 or av > 0)]
+                            tot_d = round(sum(r[2] for r in righe_ok), 2)
+                            tot_a = round(sum(r[3] for r in righe_ok), 2)
+                            if any(c == "—" and (da > 0 or av > 0) for c, _, da, av in righe_input):
+                                st.error("Scegli il conto per ogni riga con un importo.")
+                            elif any(r[2] > 0 and r[3] > 0 for r in righe_ok):
+                                st.error("Una riga può avere un importo in DARE oppure in AVERE, non in entrambi.")
+                            elif len(righe_ok) < 2:
+                                st.error("Servono almeno due righe con un importo.")
+                            elif tot_d != tot_a:
+                                st.error(f"La scrittura non è bilanciata: DARE {solleciti.euro(tot_d)}, AVERE {solleciti.euro(tot_a)} (differenza {solleciti.euro(tot_d - tot_a)}).")
+                            else:
+                                try:
+                                    with db_write() as w_conn:
+                                        w_conn.execute("UPDATE movimenti_prima_nota SET data_registrazione = ?, numero_documento = ?, causale = ?, tipo_attivita = ? WHERE id = ?",
+                                                       [str(data_m), doc_m.strip(), causale_m.strip(), att_m, int(mov_sel)])
+                                        w_conn.execute("DELETE FROM righe_prima_nota WHERE movimento_id = ?", [int(mov_sel)])
+                                        for acc_id, desc, dare, avere in righe_ok:
+                                            w_conn.execute("INSERT INTO righe_prima_nota (movimento_id, sottoconto_id, descrizione, dare, avere) VALUES (?, ?, ?, ?, ?)",
+                                                           [int(mov_sel), int(acc_id), str(desc).strip(), dare, avere])
+                                    st.session_state["flash"] = f"Registrazione N° {mov_sel} modificata."
+                                    st.rerun()
+                                except Exception as ex_mod:
+                                    st.error(f"Errore durante il salvataggio: {ex_mod}")
+
+                    conferma_del = st.checkbox("Confermo di voler eliminare questa registrazione", key=km + "conferma")
+                    if st.button("🗑️ Elimina la registrazione", key=km + "elimina", disabled=not conferma_del):
+                        try:
+                            with db_write() as w_conn:
+                                w_conn.execute("DELETE FROM incassi_sponsor WHERE movimento_id = ?", [int(mov_sel)])
+                                # Spesa: se si elimina l'acquisto si elimina la spesa (e l'eventuale pagamento collegato resta da sistemare a mano);
+                                # se si elimina il pagamento la spesa torna da pagare
+                                w_conn.execute("UPDATE fatture_passive SET data_pagamento = NULL, modalita_pagamento = NULL, movimento_pagamento_id = NULL "
+                                               "WHERE movimento_pagamento_id = ? AND movimento_id <> ?", [int(mov_sel), int(mov_sel)])
+                                w_conn.execute("DELETE FROM fatture_passive WHERE movimento_id = ?", [int(mov_sel)])
+                                w_conn.execute("DELETE FROM compensi_sportivi WHERE movimento_id = ?", [int(mov_sel)])
+                                w_conn.execute("DELETE FROM righe_f24 WHERE versamento_id IN (SELECT id FROM versamenti_f24 WHERE movimento_id = ?)", [int(mov_sel)])
+                                w_conn.execute("DELETE FROM versamenti_f24 WHERE movimento_id = ?", [int(mov_sel)])
+                                w_conn.execute("DELETE FROM righe_prima_nota WHERE movimento_id = ?", [int(mov_sel)])
+                                w_conn.execute("DELETE FROM movimenti_prima_nota WHERE id = ?", [int(mov_sel)])
+                            st.session_state["flash"] = f"Registrazione N° {mov_sel} eliminata" + (
+                                " insieme all'incasso da sponsor collegato." if "incasso_sponsor" in tipi_coll else ".")
+                            st.rerun()
+                        except Exception as ex_del:
+                            st.error(f"Errore durante l'eliminazione: {ex_del}")
+
+    with st.expander("💳 Segna come pagata una spesa da pagare", expanded=True):
+        df_dp = leggi_df("SELECT f.id, f.data_doc, f.numero_doc, f.totale, a.denominazione AS fornitore FROM fatture_passive f "
+                         "JOIN anagrafiche a ON a.id = f.fornitore_id WHERE f.data_pagamento IS NULL ORDER BY f.data_doc, f.id")
+        if df_dp.empty:
+            st.info("Non ci sono spese da pagare.")
+        else:
+            st.caption("Il pagamento chiude il debito verso il fornitore e compare qui sotto come nuova registrazione. Lo stesso pagamento si può registrare anche da «Spese e fornitori».")
+            opz_dp = {f"{r.fornitore} · {r.numero_doc or 's.n.'} del {pd.to_datetime(r.data_doc).strftime('%d/%m/%Y')} · {solleciti.euro(float(r.totale))}": int(r.id)
+                      for r in df_dp.itertuples()}
+            with st.form("pn_paga_spesa"):
+                p1, p2, p3 = st.columns([3, 1, 1])
+                sel_dp = p1.selectbox("Spesa", list(opz_dp))
+                data_dp = p2.date_input("Pagata il", format="DD/MM/YYYY")
+                modo_dp = p3.selectbox("Con", list(CONTI_PAGAMENTO_SPESE))
+                if st.form_submit_button("✅ Registra il pagamento"):
+                    riga_dp = df_dp[df_dp["id"] == opz_dp[sel_dp]].iloc[0]
+                    try:
+                        with db_write() as w_conn:
+                            registra_pagamento_spesa(w_conn, riga_dp, data_dp, modo_dp)
+                        st.session_state["flash"] = f"Pagamento a {riga_dp['fornitore']} registrato."
+                        st.rerun()
+                    except Exception as ex_dp:
+                        st.error(f"Errore nella registrazione del pagamento: {ex_dp}")
+
+
+def apertura_in_lettura(es_sel, apertura_es):
+    """L'apertura registrata, senza campi da compilare."""
+    if apertura_es.empty:
+        st.info(f"L'esercizio {es_sel} non è stato aperto nell'app.")
+        return
+    st.success(f"L'esercizio {es_sel} è stato aperto ({apertura_es['creata_il'].iloc[0]}).")
+    movimento = apertura_es["movimento_id"].iloc[0]
+    if pd.notna(movimento):
+        st.markdown("##### Scrittura di apertura")
+        st.dataframe(leggi_df("SELECT p.codice || ' - ' || p.nome AS 'Conto', r.descrizione AS 'Descrizione', r.dare AS 'Dare (€)', r.avere AS 'Avere (€)' "
+                              "FROM righe_prima_nota r JOIN piano_dei_conti p ON p.id = r.sottoconto_id WHERE r.movimento_id = ? ORDER BY r.id", [int(movimento)]),
+                     width="stretch", hide_index=True)
+    crediti = leggi_df("SELECT a.denominazione AS 'Chi deve ancora pagare', c.importo AS 'Importo (€)', COALESCE(c.descrizione, '') AS 'Descrizione' "
+                       "FROM crediti_apertura c JOIN anagrafiche a ON a.id = c.anagrafica_id WHERE c.esercizio = ? ORDER BY a.denominazione", [es_sel])
+    if not crediti.empty:
+        st.markdown("##### Crediti ancora da incassare all'apertura")
+        st.dataframe(crediti, width="stretch", hide_index=True, column_config={"Importo (€)": st.column_config.NumberColumn(format="%.2f")})
+
+
 def pagina_prima_nota():
     st.subheader("📖 Prima nota e rendiconto")
 
@@ -3290,261 +3633,10 @@ def pagina_prima_nota():
         saldi_liquidi = saldi_conti_prima_del(datetime.date.today() + datetime.timedelta(days=1))
         m_banca, m_cassa, m_paypal = st.columns(3)
         for colonna, etichetta, codice in ((m_banca, "🏦 Banca", "10.01.001"), (m_cassa, "💶 Cassa contanti", "10.01.002"), (m_paypal, "🅿️ PayPal", "10.01.003")):
-            colonna.metric(etichetta, f"€ {saldi_liquidi.get(codice, 0.0):,.2f}")
+            colonna.metric(etichetta, solleciti.euro(saldi_liquidi.get(codice, 0.0)))
         st.caption("Saldi in contabilità alla data di oggi, secondo le registrazioni di prima nota.")
-        with st.expander("➕ Nuova registrazione manuale", expanded=True):
-            df_pdc = leggi_df("SELECT id, codice || ' - ' || nome as conto FROM piano_dei_conti WHERE livello = 3 ORDER BY codice")
-
-            pdc_dict = {row["conto"]: int(row["id"]) for _, row in df_pdc.iterrows()}
-
-            scelte_rm = ["💸 Spesa pagata", "💰 Incasso", "🔁 Spostamento tra banca, cassa e PayPal", "📐 Altro (conti DARE e AVERE)"]
-            ripristina_scelta("pn_rm_tipo", scelte_rm[0])
-            tipo_rm = st.segmented_control("Cosa vuoi registrare?", scelte_rm, key="pn_rm_tipo") or scelte_rm[0]
-            st.session_state["pn_rm_tipo__u"] = tipo_rm
-            LIQUIDI_RM = {"Banca": "10.01.001", "Cassa contanti": "10.01.002", "PayPal": "10.01.003"}
-            id_liquidi = {nome: int(df_pdc.loc[df_pdc["conto"].str.startswith(cod), "id"].iloc[0]) for nome, cod in LIQUIDI_RM.items()
-                          if df_pdc["conto"].str.startswith(cod).any()}
-            if not tipo_rm.startswith("📐"):
-                costi_ricavi = leggi_df("SELECT id, codice || ' - ' || nome AS conto FROM piano_dei_conti WHERE livello = 3 AND tipo = ? ORDER BY codice",
-                                        ["RICAVO" if tipo_rm.startswith("💰") else "COSTO"])
-                with st.form(f"pn_rm_{scelte_rm.index(tipo_rm)}", clear_on_submit=True):
-                    g1, g2, g3 = st.columns(3)
-                    data_g = g1.date_input("Data", format="DD/MM/YYYY")
-                    importo_g = g2.number_input("Importo (€)", min_value=0.01, step=10.0)
-                    doc_g = g3.text_input("Documento / riferimento", value="Scontrino" if tipo_rm.startswith("💸") else "")
-                    descr_g = st.text_input("Descrizione", placeholder="Es. acquisto palloni, affitto campo, quota incassata in contanti…")
-                    if tipo_rm.startswith("🔁"):
-                        h1, h2 = st.columns(2)
-                        da_g = h1.selectbox("Da (esce)", list(id_liquidi), key="pn_rm_da")
-                        a_g = h2.selectbox("A (entra)", [n for n in id_liquidi if n != da_g] or list(id_liquidi), key="pn_rm_a")
-                        conto_g = None
-                    else:
-                        h1, h2 = st.columns(2)
-                        conto_g = h1.selectbox("Tipo di spesa" if tipo_rm.startswith("💸") else "Tipo di entrata", list(costi_ricavi["conto"]), index=None,
-                                               placeholder="Scrivi per cercare", key="pn_rm_conto")
-                        liquido_g = h2.selectbox("Pagata con" if tipo_rm.startswith("💸") else "Incassato su", list(id_liquidi), key="pn_rm_liq")
-                    ambito_g = st.selectbox("Tipo di attività", list(ETICHETTE_ATTIVITA), format_func=ETICHETTE_ATTIVITA.get, key="pn_rm_ambito",
-                                            help="Istituzionale: attività dei soci (quote, spese sportive). Commerciale: sponsorizzazioni e pubblicità (regime 398/91).")
-                    if st.form_submit_button("Salva la registrazione"):
-                        if tipo_rm.startswith("🔁"):
-                            if da_g == a_g:
-                                st.error("Scegli due conti diversi.")
-                                st.stop()
-                            righe_g = [(id_liquidi[a_g], descr_g.strip() or "Spostamento", float(importo_g), 0.0), (id_liquidi[da_g], descr_g.strip() or "Spostamento", 0.0, float(importo_g))]
-                            causale_g = descr_g.strip() or f"Spostamento da {da_g} a {a_g}"
-                        else:
-                            if conto_g is None:
-                                st.error("Scegli il tipo di " + ("spesa." if tipo_rm.startswith("💸") else "entrata."))
-                                st.stop()
-                            id_conto_g = int(costi_ricavi.loc[costi_ricavi["conto"] == conto_g, "id"].iloc[0])
-                            causale_g = descr_g.strip() or conto_g.split(" - ", 1)[-1]
-                            if tipo_rm.startswith("💸"):
-                                righe_g = [(id_conto_g, causale_g, float(importo_g), 0.0), (id_liquidi[liquido_g], causale_g, 0.0, float(importo_g))]
-                            else:
-                                righe_g = [(id_liquidi[liquido_g], causale_g, float(importo_g), 0.0), (id_conto_g, causale_g, 0.0, float(importo_g))]
-                        try:
-                            with db_write() as w_conn:
-                                post_journal(w_conn, data_g, doc_g.strip() or "Registrazione", causale_g, ambito_g, righe_g)
-                            st.session_state["flash"] = "Registrazione salvata in prima nota."
-                            st.rerun()
-                        except Exception as ex_g:
-                            st.error(f"Errore durante il salvataggio in Prima Nota: {ex_g}")
-                st.caption("Se la spesa è di un fornitore da pagare più avanti, usa la pagina «Spese e fornitori».")
-            else:
-                with st.form("nuova_prima_nota_manuale", clear_on_submit=True):
-                    col1, col2, col3 = st.columns(3)
-                    data_reg = col1.date_input("Data Registrazione")
-                    num_doc = col2.text_input("N. Documento / Riferimento", value="Scontrino / Bonifico")
-                    causale = col3.text_input("Causale Operazione", value="Pagamento affitto campo / Acquisto materiale")
-
-                    tipo_att = st.selectbox("Tipo di attività", list(ETICHETTE_ATTIVITA), format_func=ETICHETTE_ATTIVITA.get)
-
-                    col_d, col_a = st.columns(2)
-                    conto_dare = col_d.selectbox("Conto DARE (Costo da addebitare o Cassa/Banca che riceve)", list(pdc_dict.keys()), key="dare_acc",
-                                                 index=None, placeholder="Scrivi per cercare il conto")
-                    importo_dare = col_d.number_input("Importo DARE (€)", min_value=0.01, step=10.0, key="dare_val")
-
-                    conto_avere = col_a.selectbox("Conto AVERE (Cassa/Banca da cui si paga o Ricavo)", list(pdc_dict.keys()), key="avere_acc",
-                                                  index=None, placeholder="Scrivi per cercare il conto")
-                    importo_avere = col_a.number_input("Importo AVERE (€)", min_value=0.01, step=10.0, key="avere_val")
-
-                    if st.form_submit_button("Salva Scrittura in Prima Nota"):
-                        if conto_dare is None or conto_avere is None:
-                            st.error("Scegli sia il conto DARE sia il conto AVERE.")
-                        elif conto_dare == conto_avere:
-                            st.error("I conti DARE e AVERE non possono essere identici.")
-                        elif round(importo_dare, 2) != round(importo_avere, 2):
-                            st.error("Gli importi DARE e AVERE devono essere perfettamente uguali.")
-                        else:
-                            try:
-                                righe_journal = [
-                                    (int(pdc_dict[conto_dare]), str(causale).strip(), float(importo_dare), 0.0),
-                                    (int(pdc_dict[conto_avere]), str(causale).strip(), 0.0, float(importo_avere))
-                                ]
-                                with db_write() as w_conn:
-                                    post_journal(w_conn, data_reg, num_doc, causale, tipo_att, righe_journal)
-
-                                st.session_state["flash"] = "Scrittura di Prima Nota registrata con successo!"
-                                st.rerun()
-                            except Exception as ex_pn:
-                                st.error(f"Errore durante il salvataggio in Prima Nota: {ex_pn}")
-
-        with st.expander("✏️ Modifica o elimina una registrazione"):
-            st.caption("Scegli la registrazione dal numero (colonna «N° reg.» del giornale qui sotto), dalla data o dalla causale. "
-                       "Puoi cambiare data, documento, causale, conti e importi, aggiungere righe o toglierne una mettendo a zero "
-                       "dare e avere. Il totale DARE deve restare uguale al totale AVERE.")
-            df_mov = leggi_df(
-                "SELECT m.id, m.data_registrazione, m.numero_documento, m.causale, m.tipo_attivita, COALESCE(SUM(r.dare), 0) AS totale "
-                "FROM movimenti_prima_nota m LEFT JOIN righe_prima_nota r ON r.movimento_id = m.id "
-                "GROUP BY m.id ORDER BY m.data_registrazione DESC, m.id DESC LIMIT 1000")
-            if df_mov.empty:
-                st.info("Nessuna registrazione in prima nota.")
-            else:
-                filtro_mov = st.text_input("Cerca (causale, documento o numero)", key="pn_mod_cerca")
-                if filtro_mov.strip():
-                    f_mov = filtro_mov.strip().lower()
-                    df_mov = df_mov[df_mov.apply(lambda r: f_mov in f"{r['id']} {r['numero_documento']} {r['causale']}".lower(), axis=1)]
-                if df_mov.empty:
-                    st.warning("Nessuna registrazione trovata.")
-                else:
-                    etichette_mov = {
-                        f"N° {r.id} · {pd.to_datetime(r.data_registrazione, errors='coerce').strftime('%d/%m/%Y') if pd.notna(pd.to_datetime(r.data_registrazione, errors='coerce')) else r.data_registrazione}"
-                        f" · {r.numero_documento or '—'} · {r.causale} · € {float(r.totale):,.2f}": int(r.id)
-                        for r in df_mov.itertuples()}
-                    mov_sel = etichette_mov[st.selectbox("Registrazione", list(etichette_mov), key="pn_mod_sel")]
-                    testata = df_mov[df_mov["id"] == mov_sel].iloc[0]
-                    df_righe_mod = leggi_df(
-                        "SELECT r.sottoconto_id, r.descrizione, r.dare, r.avere FROM righe_prima_nota r WHERE r.movimento_id = ? ORDER BY r.id", [mov_sel])
-                    collegamenti = leggi_df(
-                        "SELECT 'apertura' AS tipo, esercizio AS rif FROM aperture_esercizio WHERE movimento_id = ? "
-                        "UNION ALL SELECT 'incasso_sponsor', CAST(id AS TEXT) FROM incassi_sponsor WHERE movimento_id = ? "
-                        "UNION ALL SELECT 'spesa', CAST(id AS TEXT) FROM fatture_passive WHERE movimento_id = ? "
-                        "UNION ALL SELECT 'compenso', CAST(id AS TEXT) FROM compensi_sportivi WHERE movimento_id = ? "
-                        "UNION ALL SELECT 'f24', CAST(id AS TEXT) FROM versamenti_f24 WHERE movimento_id = ? "
-                        "UNION ALL SELECT 'pagamento_spesa', CAST(id AS TEXT) FROM fatture_passive WHERE movimento_pagamento_id = ? "
-                        "UNION ALL SELECT 'ricevuta', numero_ricevuta FROM ricevute_istituzionali WHERE numero_ricevuta = ? AND data_emissione = ? "
-                        "UNION ALL SELECT 'fattura', numero_fattura FROM fatture_sponsor_398 WHERE numero_fattura = ? AND data_fattura = ?",
-                        [mov_sel, mov_sel, mov_sel, mov_sel, mov_sel, mov_sel, str(testata["numero_documento"]), str(testata["data_registrazione"]),
-                         str(testata["numero_documento"]), str(testata["data_registrazione"])])
-                    tipi_coll = set(collegamenti["tipo"])
-                    if "apertura" in tipi_coll:
-                        st.info("È la scrittura di apertura dell'esercizio: si modifica da «📅 Fine anno» → «📂 Apertura e chiusura esercizio».")
-                    else:
-                        if "ricevuta" in tipi_coll or "fattura" in tipi_coll:
-                            st.warning("Questa registrazione è nata da una ricevuta o da una fattura: qui cambi solo la contabilità, "
-                                       "il documento resta com'è. Se l'errore è nel documento, correggi anche quello.")
-                        if "compenso" in tipi_coll:
-                            st.warning("Questa registrazione è collegata a un compenso: se la modifichi, il compenso e il riepilogo annuale non cambiano; "
-                                       "se la elimini, viene eliminato anche il compenso.")
-                        if "spesa" in tipi_coll or "pagamento_spesa" in tipi_coll:
-                            st.warning("Questa registrazione è collegata al registro spese: se la modifichi, l'importo nel registro non cambia; "
-                                       "se la elimini, viene eliminata la spesa (o, per un pagamento, la spesa torna «da pagare»).")
-                        if "f24" in tipi_coll:
-                            st.warning("Questa registrazione è un versamento F24: se la modifichi, i codici tributo nella scheda «🧾 Versamenti F24» "
-                                       "non cambiano; se la elimini, viene eliminato anche il versamento.")
-                        if "incasso_sponsor" in tipi_coll:
-                            st.warning("Questa registrazione è collegata a un incasso da sponsor: se la modifichi, l'importo dell'incasso nella pagina Sponsor "
-                                       "non cambia; se la elimini, viene eliminato anche l'incasso.")
-                        conti_mod = {row["conto"]: int(row["id"]) for _, row in df_pdc.iterrows()}
-                        nomi_per_id = {v: k for k, v in conti_mod.items()}
-                        elenco_conti = list(conti_mod)
-                        km = f"pn_mod_{mov_sel}_"
-                        with st.form(f"modifica_movimento_{mov_sel}"):
-                            m1, m2, m3, m4 = st.columns([1, 1, 2, 1])
-                            data_m = m1.date_input("Data", value=pd.to_datetime(testata["data_registrazione"]).date(), format="DD/MM/YYYY", key=km + "data")
-                            doc_m = m2.text_input("Documento", value=str(testata["numero_documento"] or ""), key=km + "doc")
-                            causale_m = m3.text_input("Causale", value=str(testata["causale"] or ""), key=km + "causale")
-                            tipi_att = ["ISTITUZIONALE", "COMMERCIALE_398"]
-                            att_m = m4.selectbox("Tipo di attività", tipi_att, format_func=ETICHETTE_ATTIVITA.get, index=tipi_att.index(testata["tipo_attivita"]) if testata["tipo_attivita"] in tipi_att else 0,
-                                                 key=km + "att")
-                            righe_input = []
-                            esistenti = list(df_righe_mod.itertuples())
-                            for i in range(len(esistenti) + 2):
-                                r_es = esistenti[i] if i < len(esistenti) else None
-                                c1, c2, c3, c4 = st.columns([3, 2, 1, 1])
-                                conto_def = nomi_per_id.get(int(r_es.sottoconto_id)) if r_es is not None else None
-                                opzioni_c = (["—"] if r_es is None else []) + elenco_conti
-                                conto_r = c1.selectbox(f"Conto riga {i + 1}", opzioni_c, index=opzioni_c.index(conto_def) if conto_def in opzioni_c else 0,
-                                                       key=f"{km}conto{i}", label_visibility="visible" if i == 0 else "collapsed")
-                                desc_r = c2.text_input(f"Descrizione riga {i + 1}", value=str(r_es.descrizione or "") if r_es is not None else "",
-                                                       key=f"{km}desc{i}", label_visibility="visible" if i == 0 else "collapsed")
-                                dare_r = c3.number_input(f"Dare riga {i + 1} (€)", min_value=0.0, step=10.0, value=float(r_es.dare or 0) if r_es is not None else 0.0,
-                                                         key=f"{km}dare{i}", label_visibility="visible" if i == 0 else "collapsed")
-                                avere_r = c4.number_input(f"Avere riga {i + 1} (€)", min_value=0.0, step=10.0, value=float(r_es.avere or 0) if r_es is not None else 0.0,
-                                                          key=f"{km}avere{i}", label_visibility="visible" if i == 0 else "collapsed")
-                                righe_input.append((conto_r, desc_r, dare_r, avere_r))
-                            st.caption("Le ultime due righe sono vuote: usale per aggiungere conti. Per togliere una riga metti a zero dare e avere.")
-                            if st.form_submit_button("💾 Salva le modifiche", type="primary"):
-                                righe_ok = [(conti_mod[c], d, round(float(da), 2), round(float(av), 2))
-                                            for c, d, da, av in righe_input if c != "—" and (da > 0 or av > 0)]
-                                tot_d = round(sum(r[2] for r in righe_ok), 2)
-                                tot_a = round(sum(r[3] for r in righe_ok), 2)
-                                if any(c == "—" and (da > 0 or av > 0) for c, _, da, av in righe_input):
-                                    st.error("Scegli il conto per ogni riga con un importo.")
-                                elif any(r[2] > 0 and r[3] > 0 for r in righe_ok):
-                                    st.error("Una riga può avere un importo in DARE oppure in AVERE, non in entrambi.")
-                                elif len(righe_ok) < 2:
-                                    st.error("Servono almeno due righe con un importo.")
-                                elif tot_d != tot_a:
-                                    st.error(f"La scrittura non è bilanciata: DARE € {tot_d:,.2f}, AVERE € {tot_a:,.2f} (differenza € {tot_d - tot_a:,.2f}).")
-                                else:
-                                    try:
-                                        with db_write() as w_conn:
-                                            w_conn.execute("UPDATE movimenti_prima_nota SET data_registrazione = ?, numero_documento = ?, causale = ?, tipo_attivita = ? WHERE id = ?",
-                                                           [str(data_m), doc_m.strip(), causale_m.strip(), att_m, int(mov_sel)])
-                                            w_conn.execute("DELETE FROM righe_prima_nota WHERE movimento_id = ?", [int(mov_sel)])
-                                            for acc_id, desc, dare, avere in righe_ok:
-                                                w_conn.execute("INSERT INTO righe_prima_nota (movimento_id, sottoconto_id, descrizione, dare, avere) VALUES (?, ?, ?, ?, ?)",
-                                                               [int(mov_sel), int(acc_id), str(desc).strip(), dare, avere])
-                                        st.session_state["flash"] = f"Registrazione N° {mov_sel} modificata."
-                                        st.rerun()
-                                    except Exception as ex_mod:
-                                        st.error(f"Errore durante il salvataggio: {ex_mod}")
-
-                        conferma_del = st.checkbox("Confermo di voler eliminare questa registrazione", key=km + "conferma")
-                        if st.button("🗑️ Elimina la registrazione", key=km + "elimina", disabled=not conferma_del):
-                            try:
-                                with db_write() as w_conn:
-                                    w_conn.execute("DELETE FROM incassi_sponsor WHERE movimento_id = ?", [int(mov_sel)])
-                                    # Spesa: se si elimina l'acquisto si elimina la spesa (e l'eventuale pagamento collegato resta da sistemare a mano);
-                                    # se si elimina il pagamento la spesa torna da pagare
-                                    w_conn.execute("UPDATE fatture_passive SET data_pagamento = NULL, modalita_pagamento = NULL, movimento_pagamento_id = NULL "
-                                                   "WHERE movimento_pagamento_id = ? AND movimento_id <> ?", [int(mov_sel), int(mov_sel)])
-                                    w_conn.execute("DELETE FROM fatture_passive WHERE movimento_id = ?", [int(mov_sel)])
-                                    w_conn.execute("DELETE FROM compensi_sportivi WHERE movimento_id = ?", [int(mov_sel)])
-                                    w_conn.execute("DELETE FROM righe_f24 WHERE versamento_id IN (SELECT id FROM versamenti_f24 WHERE movimento_id = ?)", [int(mov_sel)])
-                                    w_conn.execute("DELETE FROM versamenti_f24 WHERE movimento_id = ?", [int(mov_sel)])
-                                    w_conn.execute("DELETE FROM righe_prima_nota WHERE movimento_id = ?", [int(mov_sel)])
-                                    w_conn.execute("DELETE FROM movimenti_prima_nota WHERE id = ?", [int(mov_sel)])
-                                st.session_state["flash"] = f"Registrazione N° {mov_sel} eliminata" + (
-                                    " insieme all'incasso da sponsor collegato." if "incasso_sponsor" in tipi_coll else ".")
-                                st.rerun()
-                            except Exception as ex_del:
-                                st.error(f"Errore durante l'eliminazione: {ex_del}")
-
-        with st.expander("💳 Segna come pagata una spesa da pagare", expanded=True):
-            df_dp = leggi_df("SELECT f.id, f.data_doc, f.numero_doc, f.totale, a.denominazione AS fornitore FROM fatture_passive f "
-                             "JOIN anagrafiche a ON a.id = f.fornitore_id WHERE f.data_pagamento IS NULL ORDER BY f.data_doc, f.id")
-            if df_dp.empty:
-                st.info("Non ci sono spese da pagare.")
-            else:
-                st.caption("Il pagamento chiude il debito verso il fornitore e compare qui sotto come nuova registrazione. Lo stesso pagamento si può registrare anche da «Spese e fornitori».")
-                opz_dp = {f"{r.fornitore} · {r.numero_doc or 's.n.'} del {pd.to_datetime(r.data_doc).strftime('%d/%m/%Y')} · € {float(r.totale):,.2f}": int(r.id)
-                          for r in df_dp.itertuples()}
-                with st.form("pn_paga_spesa"):
-                    p1, p2, p3 = st.columns([3, 1, 1])
-                    sel_dp = p1.selectbox("Spesa", list(opz_dp))
-                    data_dp = p2.date_input("Pagata il", format="DD/MM/YYYY")
-                    modo_dp = p3.selectbox("Con", list(CONTI_PAGAMENTO_SPESE))
-                    if st.form_submit_button("✅ Registra il pagamento"):
-                        riga_dp = df_dp[df_dp["id"] == opz_dp[sel_dp]].iloc[0]
-                        try:
-                            with db_write() as w_conn:
-                                registra_pagamento_spesa(w_conn, riga_dp, data_dp, modo_dp)
-                            st.session_state["flash"] = f"Pagamento a {riga_dp['fornitore']} registrato."
-                            st.rerun()
-                        except Exception as ex_dp:
-                            st.error(f"Errore nella registrazione del pagamento: {ex_dp}")
+        if puo_salvare():
+            moduli_prima_nota()
 
         st.divider()
         conti_filtro =leggi_df("SELECT id, codice || ' - ' || nome AS conto FROM piano_dei_conti WHERE livello = 3 ORDER BY codice")
@@ -3614,9 +3706,9 @@ def pagina_prima_nota():
             tot_costi = float((df_rend.loc[df_rend["tipo"] == "COSTO", "Tot_Dare"] - df_rend.loc[df_rend["tipo"] == "COSTO", "Tot_Avere"]).sum())
             tot_ricavi = float((df_rend.loc[df_rend["tipo"] == "RICAVO", "Tot_Avere"] - df_rend.loc[df_rend["tipo"] == "RICAVO", "Tot_Dare"]).sum())
             r1, r2, r3 = st.columns(3)
-            r1.metric(f"Ricavi {anno_rend}", f"€ {tot_ricavi:,.2f}")
-            r2.metric(f"Costi {anno_rend}", f"€ {tot_costi:,.2f}")
-            r3.metric("Avanzo / Disavanzo", f"€ {tot_ricavi - tot_costi:,.2f}")
+            r1.metric(f"Ricavi {anno_rend}", solleciti.euro(tot_ricavi))
+            r2.metric(f"Costi {anno_rend}", solleciti.euro(tot_costi))
+            r3.metric("Avanzo / Disavanzo", solleciti.euro(tot_ricavi - tot_costi))
             # Ricavi e costi in due tabelle, con l'importo netto di ogni conto (codici e totali dare/avere solo nel PDF e nella prima nota)
             t_ric, t_cos = st.columns(2)
             for colonna, tipo_r, titolo_r, segno_r in ((t_ric, "RICAVO", "Ricavi", -1), (t_cos, "COSTO", "Costi", 1)):
@@ -3644,12 +3736,13 @@ def pagina_prima_nota():
                     segno_m = 1 if tipo_m == "COSTO" else -1
                     df_mast["Importo (€)"] = (segno_m * (df_mast["dare"] - df_mast["avere"])).round(2)
                     df_mast["Progressivo (€)"] = df_mast["Importo (€)"].cumsum().round(2)
-                    st.metric(f"Totale {conto_m}", f"€ {df_mast['Importo (€)'].sum():,.2f}")
+                    st.metric(f"Totale {conto_m}", solleciti.euro(df_mast['Importo (€)'].sum()))
                     st.dataframe(df_mast.rename(columns={"mov": "N° reg."}).drop(columns=["dare", "avere"]), width="stretch", hide_index=True,
                                  column_config={"Importo (€)": st.column_config.NumberColumn(format="%.2f"),
                                                 "Progressivo (€)": st.column_config.NumberColumn(format="%.2f")})
-                    st.caption("Il «N° reg.» è quello della Prima nota → Movimenti: lì puoi correggere la registrazione. "
-                               "Un importo negativo è uno storno o una rettifica.")
+                    st.caption("Il «N° reg.» è quello della Prima nota → Movimenti"
+                               + (": lì puoi correggere la registrazione. " if puo_salvare() else ". ")
+                               + "Un importo negativo è uno storno o una rettifica.")
 
             st.markdown("**📄 Rendiconto per l'assemblea dei soci**")
             st.caption("PDF con rendiconto economico (a confronto con l'esercizio precedente e con il preventivo, se impostato), "
@@ -3675,20 +3768,23 @@ def pagina_prima_nota():
         if scheda_pn_anno == schede_pn_anno[1]:
             st.markdown("### 📂 Esercizio sociale e apertura dei conti")
             mese_ini = mese_inizio_esercizio()
-            c_es1, c_es2 = st.columns([2, 1])
-            nuovo_mese = c_es1.selectbox(
-                "L'esercizio sociale inizia a", esercizio.MESI, index=mese_ini - 1,
-                help="Gennaio = anno solare (1/1-31/12). Luglio = stagione sportiva (1/7-30/6).")
-            if esercizio.MESI.index(nuovo_mese) + 1 != mese_ini and leggi_df("SELECT COUNT(*) AS n FROM aperture_esercizio")["n"].iloc[0]:
-                st.warning("Ci sono aperture già registrate: se cambi l'inizio dell'esercizio vanno eliminate e rifatte per i nuovi periodi.")
-            if esercizio.MESI.index(nuovo_mese) + 1 != mese_ini and c_es2.button("💾 Salva inizio esercizio"):
-                with db_write() as w_conn:
-                    w_conn.execute(
-                        "INSERT INTO impostazioni (chiave, valore) VALUES ('mese_inizio_esercizio', ?) "
-                        "ON CONFLICT(chiave) DO UPDATE SET valore = excluded.valore",
-                        [str(esercizio.MESI.index(nuovo_mese) + 1)])
-                st.session_state["flash"] = f"Esercizio sociale impostato con inizio a {nuovo_mese}."
-                st.rerun()
+            if puo_salvare():
+                c_es1, c_es2 = st.columns([2, 1])
+                nuovo_mese = c_es1.selectbox(
+                    "L'esercizio sociale inizia a", esercizio.MESI, index=mese_ini - 1,
+                    help="Gennaio = anno solare (1/1-31/12). Luglio = stagione sportiva (1/7-30/6).")
+                if esercizio.MESI.index(nuovo_mese) + 1 != mese_ini and leggi_df("SELECT COUNT(*) AS n FROM aperture_esercizio")["n"].iloc[0]:
+                    st.warning("Ci sono aperture già registrate: se cambi l'inizio dell'esercizio vanno eliminate e rifatte per i nuovi periodi.")
+                if esercizio.MESI.index(nuovo_mese) + 1 != mese_ini and c_es2.button("💾 Salva inizio esercizio"):
+                    with db_write() as w_conn:
+                        w_conn.execute(
+                            "INSERT INTO impostazioni (chiave, valore) VALUES ('mese_inizio_esercizio', ?) "
+                            "ON CONFLICT(chiave) DO UPDATE SET valore = excluded.valore",
+                            [str(esercizio.MESI.index(nuovo_mese) + 1)])
+                    st.session_state["flash"] = f"Esercizio sociale impostato con inizio a {nuovo_mese}."
+                    st.rerun()
+            else:
+                st.caption(f"L'esercizio sociale inizia a {esercizio.MESI[mese_ini - 1].lower()}.")
 
             # Esercizi selezionabili: il precedente, quello in corso, il successivo e quelli già aperti
             oggi = datetime.date.today()
@@ -3702,144 +3798,147 @@ def pagina_prima_nota():
                 periodi.setdefault(etich, (ini, fin))
             etich_corrente = esercizio.periodo_esercizio(oggi, mese_ini)[2]
             elenco_es = sorted(periodi, reverse=True)
-            es_sel = st.selectbox("Esercizio da aprire", elenco_es, index=elenco_es.index(etich_corrente))
+            es_sel = st.selectbox("Esercizio da aprire" if puo_salvare() else "Esercizio", elenco_es, index=elenco_es.index(etich_corrente))
             ini_es, fin_es = periodi[es_sel]
             ini_prec, fin_prec, etich_prec = esercizio.esercizio_precedente(ini_es, mese_ini)
-            st.caption(f"Esercizio {es_sel}: dal {ini_es.strftime('%d/%m/%Y')} al {fin_es.strftime('%d/%m/%Y')}. "
-                       f"La scrittura di apertura viene registrata in prima nota il {ini_es.strftime('%d/%m/%Y')}.")
+            st.caption(f"Esercizio {es_sel}: dal {ini_es.strftime('%d/%m/%Y')} al {fin_es.strftime('%d/%m/%Y')}."
+                       + (f" La scrittura di apertura viene registrata in prima nota il {ini_es.strftime('%d/%m/%Y')}." if puo_salvare() else ""))
 
             apertura_es = df_aperture[df_aperture["esercizio"] == es_sel]
-            if not apertura_es.empty:
-                st.success(f"L'esercizio {es_sel} è già stato aperto ({apertura_es['creata_il'].iloc[0]}). Puoi correggere i valori e salvare di nuovo.")
-            # I saldi si sommano su tutta la prima nota: se ci sono già registrazioni precedenti, i saldi di partenza
-            # esistono già e un'apertura li conterebbe due volte (l'apertura serve solo per il primo esercizio gestito nell'app)
-            n_prec_ap = leggi_df("SELECT COUNT(*) AS n FROM movimenti_prima_nota WHERE data_registrazione < ? AND id NOT IN "
-                                 "(SELECT movimento_id FROM aperture_esercizio WHERE movimento_id IS NOT NULL AND esercizio = ?)",
-                                 [str(ini_es), es_sel])["n"].iloc[0]
-            apertura_bloccata = bool(n_prec_ap) and apertura_es.empty
-            if apertura_bloccata:
-                st.warning(f"In prima nota ci sono già {int(n_prec_ap)} registrazioni prima del {ini_es.strftime('%d/%m/%Y')}: "
-                           "i saldi di partenza di banca, PayPal, cassa e debiti risultano già da quelle. "
-                           "Un'apertura li conterebbe due volte, quindi qui non si può salvare.")
-
-            persone = leggi_df("SELECT id, denominazione FROM anagrafiche WHERE tipo IN ('SOCIO_CALCIATORE', 'ALTRO') ORDER BY denominazione")
-            sponsor = leggi_df("SELECT id, denominazione FROM anagrafiche WHERE tipo = 'SPONSOR' ORDER BY denominazione")
-            nomi = {int(r.id): r.denominazione for r in pd.concat([persone, sponsor]).itertuples()}
-            ka = f"ap_{es_sel}_"
-
-            def imposta_valori(saldi, crediti):
-                """Mette nei campi i saldi per conto e i crediti per persona/sponsor."""
-                for codice, _, lato in esercizio.CONTI_APERTURA:
-                    saldo = saldi.get(codice, 0.0)
-                    st.session_state[ka + codice] = float(saldo if lato == "DARE" else -saldo)
-                for tipo in ("SOCIO", "SPONSOR"):
-                    righe_tipo = [c for c in crediti if c["tipo"] == tipo and c["importo"] and int(c["anagrafica_id"]) in nomi]
-                    st.session_state[ka + tipo] = [c["anagrafica_id"] for c in righe_tipo]
-                    for c in righe_tipo:
-                        st.session_state[f"{ka}{tipo}_{c['anagrafica_id']}"] = float(c["importo"])
-                        st.session_state[f"{ka}{tipo}_d_{c['anagrafica_id']}"] = c.get("descrizione") or ""
-
-            # Primo caricamento: valori dell'apertura già salvata
-            if ka + "caricato" not in st.session_state:
+            if not puo_salvare():
+                apertura_in_lettura(es_sel, apertura_es)
+            else:
                 if not apertura_es.empty:
-                    righe_ap = leggi_df(
-                        "SELECT p.codice, r.dare - r.avere AS saldo FROM righe_prima_nota r JOIN piano_dei_conti p ON p.id = r.sottoconto_id WHERE r.movimento_id = ?",
-                        [int(apertura_es["movimento_id"].iloc[0])])
-                    crediti_sal = leggi_df("SELECT anagrafica_id, tipo, importo, descrizione FROM crediti_apertura WHERE esercizio = ?", [es_sel])
-                    imposta_valori({r.codice: float(r.saldo) for r in righe_ap.itertuples()},
-                                   [{k: valore_pulito(v) for k, v in c.items()} for c in crediti_sal.to_dict("records")])
-                st.session_state[ka + "caricato"] = True
+                    st.success(f"L'esercizio {es_sel} è già stato aperto ({apertura_es['creata_il'].iloc[0]}). Puoi correggere i valori e salvare di nuovo.")
+                # I saldi si sommano su tutta la prima nota: se ci sono già registrazioni precedenti, i saldi di partenza
+                # esistono già e un'apertura li conterebbe due volte (l'apertura serve solo per il primo esercizio gestito nell'app)
+                n_prec_ap = leggi_df("SELECT COUNT(*) AS n FROM movimenti_prima_nota WHERE data_registrazione < ? AND id NOT IN "
+                                     "(SELECT movimento_id FROM aperture_esercizio WHERE movimento_id IS NOT NULL AND esercizio = ?)",
+                                     [str(ini_es), es_sel])["n"].iloc[0]
+                apertura_bloccata = bool(n_prec_ap) and apertura_es.empty
+                if apertura_bloccata:
+                    st.warning(f"In prima nota ci sono già {int(n_prec_ap)} registrazioni prima del {ini_es.strftime('%d/%m/%Y')}: "
+                               "i saldi di partenza di banca, PayPal, cassa e debiti risultano già da quelle. "
+                               "Un'apertura li conterebbe due volte, quindi qui non si può salvare.")
 
-            if st.button(f"📥 Proponi i saldi di chiusura dell'esercizio {etich_prec}",
-                         help="Riprende dalla prima nota i saldi di banca, PayPal, cassa e debiti a fine esercizio precedente, "
-                              "e i crediti ancora da incassare da soci e sponsor."):
-                crediti_prop = []
-                for tipo in ("SOCIO", "SPONSOR"):
-                    df_res = crediti_residui(etich_prec, ini_prec, fin_prec, tipo)
-                    crediti_prop += [{"anagrafica_id": int(r.anagrafica_id), "tipo": tipo, "importo": float(r.residuo),
-                                      "descrizione": f"Residuo esercizio {etich_prec}"} for r in df_res.itertuples() if r.residuo > 0]
-                imposta_valori(saldi_conti_prima_del(ini_es), crediti_prop)
-                st.info("Valori proposti dalla chiusura dell'esercizio precedente: controllali e salva.")
+                persone = leggi_df("SELECT id, denominazione FROM anagrafiche WHERE tipo IN ('SOCIO_CALCIATORE', 'ALTRO') ORDER BY denominazione")
+                sponsor = leggi_df("SELECT id, denominazione FROM anagrafiche WHERE tipo = 'SPONSOR' ORDER BY denominazione")
+                nomi = {int(r.id): r.denominazione for r in pd.concat([persone, sponsor]).itertuples()}
+                ka = f"ap_{es_sel}_"
 
-            st.markdown("##### Saldi iniziali")
-            valori_saldi = {}
-            col_saldi = st.columns(3)
-            for i, (codice, etichetta, lato) in enumerate(esercizio.CONTI_APERTURA):
-                valori_saldi[codice] = col_saldi[i % 3].number_input(
-                    f"{etichetta} (€)", step=10.0, format="%.2f", key=ka + codice,
-                    help="Saldo a debito: scrivilo con il segno meno." if codice == "10.01.001" else None)
-            # Ogni campo è scritto dal suo lato naturale (attività e debiti in positivo): righe_apertura li mette in dare o in avere
-            saldi_scrittura = valori_saldi
+                def imposta_valori(saldi, crediti):
+                    """Mette nei campi i saldi per conto e i crediti per persona/sponsor."""
+                    for codice, _, lato in esercizio.CONTI_APERTURA:
+                        saldo = saldi.get(codice, 0.0)
+                        st.session_state[ka + codice] = float(saldo if lato == "DARE" else -saldo)
+                    for tipo in ("SOCIO", "SPONSOR"):
+                        righe_tipo = [c for c in crediti if c["tipo"] == tipo and c["importo"] and int(c["anagrafica_id"]) in nomi]
+                        st.session_state[ka + tipo] = [c["anagrafica_id"] for c in righe_tipo]
+                        for c in righe_tipo:
+                            st.session_state[f"{ka}{tipo}_{c['anagrafica_id']}"] = float(c["importo"])
+                            st.session_state[f"{ka}{tipo}_d_{c['anagrafica_id']}"] = c.get("descrizione") or ""
 
-            crediti_inseriti = []
-            for tipo, titolo, elenco in (("SOCIO", "Quote ancora da incassare dai soci", persone),
-                                         ("SPONSOR", "Sponsorizzazioni non ancora saldate", sponsor)):
-                st.markdown(f"##### {titolo}")
-                if elenco.empty:
-                    st.caption("Nessuna anagrafica di questo tipo.")
-                    continue
-                scelti = st.multiselect("Chi deve ancora pagare", [int(x) for x in elenco["id"]], format_func=lambda x: nomi.get(x, str(x)),
-                                        key=ka + tipo, placeholder="Scrivi il nome per cercare o scegli dall'elenco")
-                for aid in scelti:
-                    cc = st.columns([3, 1, 3])
-                    cc[0].markdown(f"**{nomi.get(aid, aid)}**")
-                    imp = cc[1].number_input("Importo €", min_value=0.0, step=10.0, format="%.2f", key=f"{ka}{tipo}_{aid}", label_visibility="collapsed")
-                    descr = cc[2].text_input("Descrizione", key=f"{ka}{tipo}_d_{aid}", placeholder="es. quota stagione precedente / fattura n.",
-                                             label_visibility="collapsed")
-                    if imp:
-                        crediti_inseriti.append({"anagrafica_id": aid, "tipo": tipo, "importo": round(imp, 2), "descrizione": descr.strip()})
+                # Primo caricamento: valori dell'apertura già salvata
+                if ka + "caricato" not in st.session_state:
+                    if not apertura_es.empty:
+                        righe_ap = leggi_df(
+                            "SELECT p.codice, r.dare - r.avere AS saldo FROM righe_prima_nota r JOIN piano_dei_conti p ON p.id = r.sottoconto_id WHERE r.movimento_id = ?",
+                            [int(apertura_es["movimento_id"].iloc[0])])
+                        crediti_sal = leggi_df("SELECT anagrafica_id, tipo, importo, descrizione FROM crediti_apertura WHERE esercizio = ?", [es_sel])
+                        imposta_valori({r.codice: float(r.saldo) for r in righe_ap.itertuples()},
+                                       [{k: valore_pulito(v) for k, v in c.items()} for c in crediti_sal.to_dict("records")])
+                    st.session_state[ka + "caricato"] = True
 
-            tot_soci = round(sum(c["importo"] for c in crediti_inseriti if c["tipo"] == "SOCIO"), 2)
-            tot_sponsor = round(sum(c["importo"] for c in crediti_inseriti if c["tipo"] == "SPONSOR"), 2)
-            righe_ap, netto = esercizio.righe_apertura(saldi_scrittura, tot_soci, tot_sponsor)
+                if st.button(f"📥 Proponi i saldi di chiusura dell'esercizio {etich_prec}",
+                             help="Riprende dalla prima nota i saldi di banca, PayPal, cassa e debiti a fine esercizio precedente, "
+                                  "e i crediti ancora da incassare da soci e sponsor."):
+                    crediti_prop = []
+                    for tipo in ("SOCIO", "SPONSOR"):
+                        df_res = crediti_residui(etich_prec, ini_prec, fin_prec, tipo)
+                        crediti_prop += [{"anagrafica_id": int(r.anagrafica_id), "tipo": tipo, "importo": float(r.residuo),
+                                          "descrizione": f"Residuo esercizio {etich_prec}"} for r in df_res.itertuples() if r.residuo > 0]
+                    imposta_valori(saldi_conti_prima_del(ini_es), crediti_prop)
+                    st.info("Valori proposti dalla chiusura dell'esercizio precedente: controllali e salva.")
 
-            st.markdown("##### Riepilogo")
-            m1, m2, m3 = st.columns(3)
-            m1.metric("Crediti verso soci", f"€ {tot_soci:,.2f}")
-            m2.metric("Crediti verso sponsor", f"€ {tot_sponsor:,.2f}")
-            m3.metric("Patrimonio netto di apertura", f"€ {netto:,.2f}")
-            if righe_ap:
-                st.dataframe(pd.DataFrame(righe_ap, columns=["Conto", "Descrizione", "Dare (€)", "Avere (€)"]), width="stretch", hide_index=True)
+                st.markdown("##### Saldi iniziali")
+                valori_saldi = {}
+                col_saldi = st.columns(3)
+                for i, (codice, etichetta, lato) in enumerate(esercizio.CONTI_APERTURA):
+                    valori_saldi[codice] = col_saldi[i % 3].number_input(
+                        f"{etichetta} (€)", step=10.0, format="%.2f", key=ka + codice,
+                        help="Saldo a debito: scrivilo con il segno meno." if codice == "10.01.001" else None)
+                # Ogni campo è scritto dal suo lato naturale (attività e debiti in positivo): righe_apertura li mette in dare o in avere
+                saldi_scrittura = valori_saldi
 
-            if st.button(f"💾 Salva apertura esercizio {es_sel}", type="primary", disabled=not righe_ap or apertura_bloccata, key=ka + "salva"):
-                try:
-                    with db_write() as w_conn:
-                        if not apertura_es.empty:
-                            vecchio = apertura_es["movimento_id"].iloc[0]
-                            if pd.notna(vecchio):
-                                w_conn.execute("DELETE FROM righe_prima_nota WHERE movimento_id = ?", [int(vecchio)])
-                                w_conn.execute("DELETE FROM movimenti_prima_nota WHERE id = ?", [int(vecchio)])
-                            w_conn.execute("DELETE FROM crediti_apertura WHERE esercizio = ?", [es_sel])
-                            w_conn.execute("DELETE FROM aperture_esercizio WHERE esercizio = ?", [es_sel])
-                        righe_journal = [(get_conto_id(w_conn, cod), descr, dare, avere) for cod, descr, dare, avere in righe_ap]
-                        mov_id = post_journal(w_conn, ini_es, f"APERTURA {es_sel}", f"Apertura esercizio {es_sel}", "ISTITUZIONALE", righe_journal)
-                        w_conn.execute(
-                            "INSERT INTO aperture_esercizio (esercizio, data_apertura, movimento_id, creata_il) VALUES (?, ?, ?, ?)",
-                            [es_sel, str(ini_es), mov_id, datetime.datetime.now().strftime("%d/%m/%Y %H:%M")])
-                        for c in crediti_inseriti:
-                            w_conn.execute(
-                                "INSERT INTO crediti_apertura (esercizio, anagrafica_id, tipo, importo, descrizione) VALUES (?, ?, ?, ?, ?)",
-                                [es_sel, int(c["anagrafica_id"]), c["tipo"], float(c["importo"]), c["descrizione"] or None])
-                    st.session_state["flash"] = f"Apertura dell'esercizio {es_sel} registrata in prima nota."
-                    st.rerun()
-                except Exception as ex_ap:
-                    st.error(f"Errore nel salvataggio dell'apertura: nessuna modifica è stata salvata. Dettaglio: {ex_ap}")
+                crediti_inseriti = []
+                for tipo, titolo, elenco in (("SOCIO", "Quote ancora da incassare dai soci", persone),
+                                             ("SPONSOR", "Sponsorizzazioni non ancora saldate", sponsor)):
+                    st.markdown(f"##### {titolo}")
+                    if elenco.empty:
+                        st.caption("Nessuna anagrafica di questo tipo.")
+                        continue
+                    scelti = st.multiselect("Chi deve ancora pagare", [int(x) for x in elenco["id"]], format_func=lambda x: nomi.get(x, str(x)),
+                                            key=ka + tipo, placeholder="Scrivi il nome per cercare o scegli dall'elenco")
+                    for aid in scelti:
+                        cc = st.columns([3, 1, 3])
+                        cc[0].markdown(f"**{nomi.get(aid, aid)}**")
+                        imp = cc[1].number_input("Importo €", min_value=0.0, step=10.0, format="%.2f", key=f"{ka}{tipo}_{aid}", label_visibility="collapsed")
+                        descr = cc[2].text_input("Descrizione", key=f"{ka}{tipo}_d_{aid}", placeholder="es. quota stagione precedente / fattura n.",
+                                                 label_visibility="collapsed")
+                        if imp:
+                            crediti_inseriti.append({"anagrafica_id": aid, "tipo": tipo, "importo": round(imp, 2), "descrizione": descr.strip()})
 
-            if not apertura_es.empty:
-                with st.expander("🗑️ Elimina apertura"):
-                    conferma_ap = st.checkbox("Confermo l'eliminazione della scrittura di apertura", key=ka + "conf_del")
-                    if st.button("Elimina apertura", disabled=not conferma_ap, key=ka + "del"):
+                tot_soci = round(sum(c["importo"] for c in crediti_inseriti if c["tipo"] == "SOCIO"), 2)
+                tot_sponsor = round(sum(c["importo"] for c in crediti_inseriti if c["tipo"] == "SPONSOR"), 2)
+                righe_ap, netto = esercizio.righe_apertura(saldi_scrittura, tot_soci, tot_sponsor)
+
+                st.markdown("##### Riepilogo")
+                m1, m2, m3 = st.columns(3)
+                m1.metric("Crediti verso soci", solleciti.euro(tot_soci))
+                m2.metric("Crediti verso sponsor", solleciti.euro(tot_sponsor))
+                m3.metric("Patrimonio netto di apertura", solleciti.euro(netto))
+                if righe_ap:
+                    st.dataframe(pd.DataFrame(righe_ap, columns=["Conto", "Descrizione", "Dare (€)", "Avere (€)"]), width="stretch", hide_index=True)
+
+                if st.button(f"💾 Salva apertura esercizio {es_sel}", type="primary", disabled=not righe_ap or apertura_bloccata, key=ka + "salva"):
+                    try:
                         with db_write() as w_conn:
-                            vecchio = apertura_es["movimento_id"].iloc[0]
-                            if pd.notna(vecchio):
-                                w_conn.execute("DELETE FROM righe_prima_nota WHERE movimento_id = ?", [int(vecchio)])
-                                w_conn.execute("DELETE FROM movimenti_prima_nota WHERE id = ?", [int(vecchio)])
-                            w_conn.execute("DELETE FROM crediti_apertura WHERE esercizio = ?", [es_sel])
-                            w_conn.execute("DELETE FROM aperture_esercizio WHERE esercizio = ?", [es_sel])
-                        for chiave in [c for c in st.session_state if str(c).startswith(ka)]:
-                            del st.session_state[chiave]
-                        st.session_state["flash"] = f"Apertura dell'esercizio {es_sel} eliminata."
+                            if not apertura_es.empty:
+                                vecchio = apertura_es["movimento_id"].iloc[0]
+                                if pd.notna(vecchio):
+                                    w_conn.execute("DELETE FROM righe_prima_nota WHERE movimento_id = ?", [int(vecchio)])
+                                    w_conn.execute("DELETE FROM movimenti_prima_nota WHERE id = ?", [int(vecchio)])
+                                w_conn.execute("DELETE FROM crediti_apertura WHERE esercizio = ?", [es_sel])
+                                w_conn.execute("DELETE FROM aperture_esercizio WHERE esercizio = ?", [es_sel])
+                            righe_journal = [(get_conto_id(w_conn, cod), descr, dare, avere) for cod, descr, dare, avere in righe_ap]
+                            mov_id = post_journal(w_conn, ini_es, f"APERTURA {es_sel}", f"Apertura esercizio {es_sel}", "ISTITUZIONALE", righe_journal)
+                            w_conn.execute(
+                                "INSERT INTO aperture_esercizio (esercizio, data_apertura, movimento_id, creata_il) VALUES (?, ?, ?, ?)",
+                                [es_sel, str(ini_es), mov_id, datetime.datetime.now().strftime("%d/%m/%Y %H:%M")])
+                            for c in crediti_inseriti:
+                                w_conn.execute(
+                                    "INSERT INTO crediti_apertura (esercizio, anagrafica_id, tipo, importo, descrizione) VALUES (?, ?, ?, ?, ?)",
+                                    [es_sel, int(c["anagrafica_id"]), c["tipo"], float(c["importo"]), c["descrizione"] or None])
+                        st.session_state["flash"] = f"Apertura dell'esercizio {es_sel} registrata in prima nota."
                         st.rerun()
+                    except Exception as ex_ap:
+                        st.error(f"Errore nel salvataggio dell'apertura: nessuna modifica è stata salvata. Dettaglio: {ex_ap}")
+
+                if not apertura_es.empty:
+                    with st.expander("🗑️ Elimina apertura"):
+                        conferma_ap = st.checkbox("Confermo l'eliminazione della scrittura di apertura", key=ka + "conf_del")
+                        if st.button("Elimina apertura", disabled=not conferma_ap, key=ka + "del"):
+                            with db_write() as w_conn:
+                                vecchio = apertura_es["movimento_id"].iloc[0]
+                                if pd.notna(vecchio):
+                                    w_conn.execute("DELETE FROM righe_prima_nota WHERE movimento_id = ?", [int(vecchio)])
+                                    w_conn.execute("DELETE FROM movimenti_prima_nota WHERE id = ?", [int(vecchio)])
+                                w_conn.execute("DELETE FROM crediti_apertura WHERE esercizio = ?", [es_sel])
+                                w_conn.execute("DELETE FROM aperture_esercizio WHERE esercizio = ?", [es_sel])
+                            for chiave in [c for c in st.session_state if str(c).startswith(ka)]:
+                                del st.session_state[chiave]
+                            st.session_state["flash"] = f"Apertura dell'esercizio {es_sel} eliminata."
+                            st.rerun()
 
             st.divider()
             st.markdown("### 🔒 Chiusura dell'esercizio")
@@ -3902,44 +4001,45 @@ def pagina_prima_nota():
     if sezione_pn == "mese":
         if scheda_pn_mese == schede_pn_mese[0]:
             st.markdown("### 🧾 Versamenti con modello F24")
-            st.caption("Scrivi i codici tributo e gli importi come sulla quietanza dell'F24: l'app registra ogni importo sul conto giusto. "
-                       "IVA trimestrale (6031-6034) del regime 398: si versa la metà dell'IVA delle fatture, l'altra metà è la detrazione forfettaria, "
-                       "che l'app registra da sola chiudendo tutto il debito IVA.")
-            with st.form("nuovo_f24", clear_on_submit=True):
-                f1, f2 = st.columns(2)
-                data_f24 = f1.date_input("Data del versamento", format="DD/MM/YYYY")
-                pag_f24 = f2.selectbox("Pagato con", ["BONIFICO", "PAYPAL", "CONTANTI"], format_func=lambda x: {"BONIFICO": "Banca"}.get(x, x.capitalize()))
-                vuote = pd.DataFrame({"Codice tributo": pd.Series([None] * 3, dtype="object"), "Anno o periodo": pd.Series([""] * 3, dtype="object"),
-                                      "Importo (€)": pd.Series([0.0] * 3, dtype="float")})
-                righe_f24_ed = st.data_editor(vuote, num_rows="dynamic", width="stretch", hide_index=True, key="f24_righe", column_config={
-                    "Codice tributo": st.column_config.SelectboxColumn(options=[f24.etichetta(c) for c in f24.CODICI_TRIBUTO], width="large"),
-                    "Anno o periodo": st.column_config.TextColumn(help="Come sull'F24, es. 2026 oppure 3° trimestre 2026"),
-                    "Importo (€)": st.column_config.NumberColumn(min_value=0.0, step=0.01, format="%.2f")})
-                detr_f24 = st.checkbox("IVA trimestrale con detrazione forfettaria del regime 398", value=True,
-                                       help="Togli la spunta solo se l'IVA versata non è quella del regime 398.")
-                note_f24 = st.text_input("Note (facoltative)")
-                if st.form_submit_button("💾 Registra l'F24", type="primary"):
-                    righe_ok = [(str(r["Codice tributo"]).split(" - ")[0], str(r["Anno o periodo"] or "").strip(), round(float(r["Importo (€)"] or 0), 2))
-                                for _, r in righe_f24_ed.iterrows() if r["Codice tributo"] and float(r["Importo (€)"] or 0) > 0]
-                    if not righe_ok:
-                        st.error("Inserisci almeno un codice tributo con il suo importo.")
-                    else:
-                        conto_pag_f24 = {"BONIFICO": "10.01.001", "PAYPAL": "10.01.003"}.get(pag_f24, "10.01.002")
-                        scrittura_f24 = f24.righe_scrittura(righe_ok, conto_pag_f24, detr_f24)
-                        totale_f24 = round(sum(r[2] for r in righe_ok), 2)
-                        try:
-                            with db_write() as w_conn:
-                                righe_j = [(get_conto_id(w_conn, cod), descr, dare, avere) for cod, descr, dare, avere in scrittura_f24]
-                                mov_f24 = post_journal(w_conn, data_f24, "F24", "Versamento F24 " + ", ".join(sorted({r[0] for r in righe_ok})),
-                                                       "ISTITUZIONALE", righe_j)
-                                vid = w_conn.execute("INSERT INTO versamenti_f24 (data, modalita_pagamento, totale, note, movimento_id) VALUES (?, ?, ?, ?, ?)",
-                                                     [str(data_f24), pag_f24, totale_f24, note_f24.strip() or None, mov_f24]).lastrowid
-                                for cod, per, imp in righe_ok:
-                                    w_conn.execute("INSERT INTO righe_f24 (versamento_id, codice_tributo, periodo, importo) VALUES (?, ?, ?, ?)", [vid, cod, per or None, imp])
-                            st.session_state["flash"] = f"F24 del {data_f24.strftime('%d/%m/%Y')} di € {totale_f24:,.2f} registrato in prima nota."
-                            st.rerun()
-                        except Exception as ex_f24:
-                            st.error(f"F24 non registrato: {ex_f24}")
+            if puo_salvare():
+                st.caption("Scrivi i codici tributo e gli importi come sulla quietanza dell'F24: l'app registra ogni importo sul conto giusto. "
+                           "IVA trimestrale (6031-6034) del regime 398: si versa la metà dell'IVA delle fatture, l'altra metà è la detrazione forfettaria, "
+                           "che l'app registra da sola chiudendo tutto il debito IVA.")
+                with st.form("nuovo_f24", clear_on_submit=True):
+                    f1, f2 = st.columns(2)
+                    data_f24 = f1.date_input("Data del versamento", format="DD/MM/YYYY")
+                    pag_f24 = f2.selectbox("Pagato con", ["BONIFICO", "PAYPAL", "CONTANTI"], format_func=lambda x: {"BONIFICO": "Banca"}.get(x, x.capitalize()))
+                    vuote = pd.DataFrame({"Codice tributo": pd.Series([None] * 3, dtype="object"), "Anno o periodo": pd.Series([""] * 3, dtype="object"),
+                                          "Importo (€)": pd.Series([0.0] * 3, dtype="float")})
+                    righe_f24_ed = st.data_editor(vuote, num_rows="dynamic", width="stretch", hide_index=True, key="f24_righe", column_config={
+                        "Codice tributo": st.column_config.SelectboxColumn(options=[f24.etichetta(c) for c in f24.CODICI_TRIBUTO], width="large"),
+                        "Anno o periodo": st.column_config.TextColumn(help="Come sull'F24, es. 2026 oppure 3° trimestre 2026"),
+                        "Importo (€)": st.column_config.NumberColumn(min_value=0.0, step=0.01, format="%.2f")})
+                    detr_f24 = st.checkbox("IVA trimestrale con detrazione forfettaria del regime 398", value=True,
+                                           help="Togli la spunta solo se l'IVA versata non è quella del regime 398.")
+                    note_f24 = st.text_input("Note (facoltative)")
+                    if st.form_submit_button("💾 Registra l'F24", type="primary"):
+                        righe_ok = [(str(r["Codice tributo"]).split(" - ")[0], str(r["Anno o periodo"] or "").strip(), round(float(r["Importo (€)"] or 0), 2))
+                                    for _, r in righe_f24_ed.iterrows() if r["Codice tributo"] and float(r["Importo (€)"] or 0) > 0]
+                        if not righe_ok:
+                            st.error("Inserisci almeno un codice tributo con il suo importo.")
+                        else:
+                            conto_pag_f24 = {"BONIFICO": "10.01.001", "PAYPAL": "10.01.003"}.get(pag_f24, "10.01.002")
+                            scrittura_f24 = f24.righe_scrittura(righe_ok, conto_pag_f24, detr_f24)
+                            totale_f24 = round(sum(r[2] for r in righe_ok), 2)
+                            try:
+                                with db_write() as w_conn:
+                                    righe_j = [(get_conto_id(w_conn, cod), descr, dare, avere) for cod, descr, dare, avere in scrittura_f24]
+                                    mov_f24 = post_journal(w_conn, data_f24, "F24", "Versamento F24 " + ", ".join(sorted({r[0] for r in righe_ok})),
+                                                           "ISTITUZIONALE", righe_j)
+                                    vid = w_conn.execute("INSERT INTO versamenti_f24 (data, modalita_pagamento, totale, note, movimento_id) VALUES (?, ?, ?, ?, ?)",
+                                                         [str(data_f24), pag_f24, totale_f24, note_f24.strip() or None, mov_f24]).lastrowid
+                                    for cod, per, imp in righe_ok:
+                                        w_conn.execute("INSERT INTO righe_f24 (versamento_id, codice_tributo, periodo, importo) VALUES (?, ?, ?, ?)", [vid, cod, per or None, imp])
+                                st.session_state["flash"] = f"F24 del {data_f24.strftime('%d/%m/%Y')} di {solleciti.euro(totale_f24)} registrato in prima nota."
+                                st.rerun()
+                            except Exception as ex_f24:
+                                st.error(f"F24 non registrato: {ex_f24}")
 
             df_f24 = leggi_df(
                 "SELECT v.id, v.data, v.modalita_pagamento, r.codice_tributo, r.periodo, r.importo, v.note "
@@ -3953,7 +4053,8 @@ def pagina_prima_nota():
                     "Codice tributo": [f24.etichetta(c) if c in f24.CODICI_TRIBUTO else c for c in df_f24["codice_tributo"]],
                     "Periodo": df_f24["periodo"].fillna(""), "Importo (€)": df_f24["importo"],
                     "Pagato con": df_f24["modalita_pagamento"].fillna(""), "Note": df_f24["note"].fillna("")}), width="stretch", hide_index=True)
-                st.caption("Per correggere o eliminare un F24 usa «Modifica o elimina una registrazione» nel giornale di prima nota.")
+                if puo_salvare():
+                    st.caption("Per correggere o eliminare un F24 usa «Modifica o elimina una registrazione» nel giornale di prima nota.")
 
     if sezione_pn == "mese":
         if scheda_pn_mese == schede_pn_mese[1]:
@@ -3988,10 +4089,10 @@ def pagina_prima_nota():
                 saldo_file_ec = info_ec.get("saldo_finale")
 
                 s1, s2, s3 = st.columns(3)
-                s1.metric(f"Saldo dell'estratto al {al_ec:%d/%m/%Y}", f"€ {saldo_file_ec:,.2f}" if saldo_file_ec is not None else "da completare")
-                s2.metric("Saldo in contabilità", f"€ {saldo_cont_ec:,.2f}")
+                s1.metric(f"Saldo dell'estratto al {al_ec:%d/%m/%Y}", solleciti.euro(saldo_file_ec) if saldo_file_ec is not None else "da completare")
+                s2.metric("Saldo in contabilità", solleciti.euro(saldo_cont_ec))
                 if saldo_file_ec is not None:
-                    s3.metric("Differenza", f"€ {saldo_cont_ec - saldo_file_ec:,.2f}")
+                    s3.metric("Differenza", solleciti.euro(saldo_cont_ec - saldo_file_ec))
                 st.caption(f"Periodo dal {dal_ec:%d/%m/%Y} al {al_ec:%d/%m/%Y}: {len(abbinati_ec)} movimenti nell'estratto, "
                            f"{len(abbinati_ec) - len(mancanti_ec)} trovati in prima nota (stesso importo, entro {estratti.GIORNI_TOLLERANZA} giorni). "
                            "I pagamenti PayPal restituiti si annullano con il loro rimborso; la commissione trattenuta resta.")
@@ -4000,48 +4101,53 @@ def pagina_prima_nota():
 
                 if not mancanti_ec.empty:
                     st.markdown(f"##### Movimenti dell'estratto non registrati ({len(mancanti_ec)})")
-                    conti_reg_ec = leggi_df("SELECT codice || ' - ' || nome AS conto FROM piano_dei_conti "
-                                            "WHERE livello = 3 AND tipo IN ('COSTO', 'RICAVO') ORDER BY codice")["conto"].tolist()
-                    conto_comm_ec = next((c for c in conti_reg_ec if c.startswith("40.02.003")), None)
-                    commissioni_ec = [estratti.e_commissione(d) for d in mancanti_ec["Descrizione"]]
-                    ed_ec = st.data_editor(pd.DataFrame({
-                        "Registra": commissioni_ec, "Data": mancanti_ec["Data"], "Descrizione": mancanti_ec["Descrizione"],
-                        "Importo (€)": mancanti_ec["Importo"], "Conto": [conto_comm_ec if c else None for c in commissioni_ec]}),
-                        hide_index=True, width="stretch", disabled=["Data", "Descrizione", "Importo (€)"], key=f"ec_mancanti_{conto_ec}",
-                        column_config={"Data": st.column_config.DateColumn(format="DD/MM/YYYY"),
-                                       "Importo (€)": st.column_config.NumberColumn(format="%.2f"),
-                                       "Conto": st.column_config.SelectboxColumn(options=conti_reg_ec, width="large")})
-                    st.caption("Le commissioni sono già pronte. Per gli altri movimenti scegli il conto e spunta «Registra». "
-                               "Quote e sponsor registrali invece da Ricevute e Fatture sponsor, così si emette anche il documento.")
-                    if st.button("💾 Registra le righe spuntate", type="primary", key="ec_registra"):
-                        scelte_ec = ed_ec[ed_ec["Registra"]]
-                        if scelte_ec.empty:
-                            st.error("Spunta almeno una riga da registrare.")
-                        elif scelte_ec["Conto"].isna().any():
-                            st.error("Scegli il conto per ogni riga spuntata.")
-                        else:
-                            try:
-                                with db_write() as w_conn:
-                                    id_cassa_ec = get_conto_id(w_conn, conto_ec)
-                                    for _, r in scelte_ec.iterrows():
-                                        imp_ec, cod_ec = round(float(r["Importo (€)"]), 2), str(r["Conto"]).split(" - ")[0]
-                                        id_contro_ec, descr_ec = get_conto_id(w_conn, cod_ec), str(r["Descrizione"])[:150]
-                                        righe_ec = ([(id_cassa_ec, descr_ec, imp_ec, 0.0), (id_contro_ec, descr_ec, 0.0, imp_ec)] if imp_ec > 0 else
-                                                    [(id_contro_ec, descr_ec, -imp_ec, 0.0), (id_cassa_ec, descr_ec, 0.0, -imp_ec)])
-                                        post_journal(w_conn, r["Data"], "Estratto conto", descr_ec,
-                                                     "COMMERCIALE" if cod_ec.startswith("50.02") else "ISTITUZIONALE", righe_ec)
-                                st.session_state["flash"] = f"{len(scelte_ec)} movimenti dell'estratto registrati in prima nota."
-                                st.rerun()
-                            except Exception as ex_reg_ec:
-                                st.error(f"Movimenti non registrati: {ex_reg_ec}")
+                    if not puo_salvare():
+                        st.dataframe(pd.DataFrame({"Data": pd.to_datetime(mancanti_ec["Data"]).dt.strftime("%d/%m/%Y"),
+                                                   "Importo (€)": mancanti_ec["Importo"], "Descrizione": mancanti_ec["Descrizione"]}),
+                                     width="stretch", hide_index=True, column_config={"Importo (€)": st.column_config.NumberColumn(format="%.2f")})
+                    else:
+                        conti_reg_ec = leggi_df("SELECT codice || ' - ' || nome AS conto FROM piano_dei_conti "
+                                                "WHERE livello = 3 AND tipo IN ('COSTO', 'RICAVO') ORDER BY codice")["conto"].tolist()
+                        conto_comm_ec = next((c for c in conti_reg_ec if c.startswith("40.02.003")), None)
+                        commissioni_ec = [estratti.e_commissione(d) for d in mancanti_ec["Descrizione"]]
+                        ed_ec = st.data_editor(pd.DataFrame({
+                            "Registra": commissioni_ec, "Data": mancanti_ec["Data"], "Descrizione": mancanti_ec["Descrizione"],
+                            "Importo (€)": mancanti_ec["Importo"], "Conto": [conto_comm_ec if c else None for c in commissioni_ec]}),
+                            hide_index=True, width="stretch", disabled=["Data", "Descrizione", "Importo (€)"], key=f"ec_mancanti_{conto_ec}",
+                            column_config={"Data": st.column_config.DateColumn(format="DD/MM/YYYY"),
+                                           "Importo (€)": st.column_config.NumberColumn(format="%.2f"),
+                                           "Conto": st.column_config.SelectboxColumn(options=conti_reg_ec, width="large")})
+                        st.caption("Le commissioni sono già pronte. Per gli altri movimenti scegli il conto e spunta «Registra». "
+                                   "Quote e sponsor registrali invece da Ricevute e Fatture sponsor, così si emette anche il documento.")
+                        if st.button("💾 Registra le righe spuntate", type="primary", key="ec_registra"):
+                            scelte_ec = ed_ec[ed_ec["Registra"]]
+                            if scelte_ec.empty:
+                                st.error("Spunta almeno una riga da registrare.")
+                            elif scelte_ec["Conto"].isna().any():
+                                st.error("Scegli il conto per ogni riga spuntata.")
+                            else:
+                                try:
+                                    with db_write() as w_conn:
+                                        id_cassa_ec = get_conto_id(w_conn, conto_ec)
+                                        for _, r in scelte_ec.iterrows():
+                                            imp_ec, cod_ec = round(float(r["Importo (€)"]), 2), str(r["Conto"]).split(" - ")[0]
+                                            id_contro_ec, descr_ec = get_conto_id(w_conn, cod_ec), str(r["Descrizione"])[:150]
+                                            righe_ec = ([(id_cassa_ec, descr_ec, imp_ec, 0.0), (id_contro_ec, descr_ec, 0.0, imp_ec)] if imp_ec > 0 else
+                                                        [(id_contro_ec, descr_ec, -imp_ec, 0.0), (id_cassa_ec, descr_ec, 0.0, -imp_ec)])
+                                            post_journal(w_conn, r["Data"], "Estratto conto", descr_ec,
+                                                         "COMMERCIALE" if cod_ec.startswith("50.02") else "ISTITUZIONALE", righe_ec)
+                                    st.session_state["flash"] = f"{len(scelte_ec)} movimenti dell'estratto registrati in prima nota."
+                                    st.rerun()
+                                except Exception as ex_reg_ec:
+                                    st.error(f"Movimenti non registrati: {ex_reg_ec}")
 
                 if not non_trovate_ec.empty:
                     st.markdown(f"##### Registrazioni della prima nota che non compaiono nell'estratto ({len(non_trovate_ec)})")
                     st.dataframe(pd.DataFrame({"Data": pd.to_datetime(non_trovate_ec["Data"]).dt.strftime("%d/%m/%Y"),
                                                "Causale": non_trovate_ec["Causale"], "Importo (€)": non_trovate_ec["Importo"]}),
                                  width="stretch", hide_index=True)
-                    st.caption("Controlla data, importo e conto: possono essere registrazioni sbagliate, doppie o sul conto sbagliato. "
-                               "Si correggono da «Modifica o elimina una registrazione» nel giornale.")
+                    st.caption("Controlla data, importo e conto: possono essere registrazioni sbagliate, doppie o sul conto sbagliato."
+                               + (" Si correggono da «Modifica o elimina una registrazione» nel giornale." if puo_salvare() else ""))
 
                 with st.expander("Tutti i movimenti dell'estratto"):
                     st.dataframe(pd.DataFrame({"Data": pd.to_datetime(abbinati_ec["Data"]).dt.strftime("%d/%m/%Y"),
@@ -4239,7 +4345,8 @@ def pagina_backup():
 
 def pagina_preventivo():
     st.subheader("🎯 Preventivo e consuntivo dell'esercizio")
-    st.caption("Indica quanto prevedi di incassare e spendere per ogni voce: l'app lo confronta con quanto registrato in prima nota.")
+    st.caption("Indica quanto prevedi di incassare e spendere per ogni voce: l'app lo confronta con quanto registrato in prima nota."
+               if puo_salvare() else "Il preventivo a confronto con quanto registrato in prima nota.")
     mese_ini_pv = mese_inizio_esercizio()
     oggi_pv = datetime.date.today()
     periodi_pv = {}
@@ -4264,7 +4371,7 @@ def pagina_preventivo():
     chiave = f"pv_{es_pv}_"
 
     schede_preventivo = ["📊 Confronto", "✏️ Imposta il preventivo"]
-    scheda_preventivo = scheda_attiva(schede_preventivo, "preventivo_scheda")
+    scheda_preventivo = scheda_attiva(schede_preventivo, "preventivo_scheda") if puo_salvare() else schede_preventivo[0]
 
     if scheda_preventivo == schede_preventivo[1]:
         st.write("Puoi partire da una proposta e poi correggere gli importi. Niente viene salvato finché non premi «Salva il preventivo».")
@@ -4297,7 +4404,7 @@ def pagina_preventivo():
                 valori_pv[c.codice] = colonne_pv[i % 2].number_input(f"{c.codice} {c.nome} (€)", min_value=0.0, step=50.0, key=k)
         tot_e = sum(v for c, v in valori_pv.items() if c in set(df_conti_pv.loc[df_conti_pv["tipo"] == "RICAVO", "codice"]))
         tot_u = sum(valori_pv.values()) - tot_e
-        st.info(f"Entrate previste € {tot_e:,.2f} – uscite previste € {tot_u:,.2f} = **avanzo previsto € {tot_e - tot_u:,.2f}**")
+        st.info(f"Entrate previste {solleciti.euro(tot_e)} – uscite previste {solleciti.euro(tot_u)} = **avanzo previsto {solleciti.euro(tot_e - tot_u)}**")
         if st.button("💾 Salva il preventivo", key=chiave + "salva", type="primary"):
             try:
                 with db_write() as w_conn:
@@ -4315,13 +4422,14 @@ def pagina_preventivo():
     if scheda_preventivo == schede_preventivo[0]:
         df_conf = preventivo.confronto(df_conti_pv, salvato, realizzato)
         if not salvato:
-            st.info(f"Il preventivo {es_pv} non è ancora impostato: compilalo nella scheda «✏️ Imposta il preventivo». "
-                    "Intanto qui sotto vedi solo il consuntivo.")
+            st.info(f"Il preventivo {es_pv} non è ancora impostato"
+                    + (": compilalo nella scheda «✏️ Imposta il preventivo». Intanto qui sotto vedi solo il consuntivo."
+                       if puo_salvare() else ": qui sotto vedi solo il consuntivo."))
         prev_e, prev_u, cons_e, cons_u = preventivo.totali(df_conf)
         p1, p2, p3 = st.columns(3)
-        p1.metric("Entrate", f"€ {cons_e:,.2f}", f"previste € {prev_e:,.2f}", delta_color="off")
-        p2.metric("Uscite", f"€ {cons_u:,.2f}", f"previste € {prev_u:,.2f}", delta_color="off")
-        p3.metric("Avanzo / disavanzo", f"€ {cons_e - cons_u:,.2f}", f"previsto € {prev_e - prev_u:,.2f}", delta_color="off")
+        p1.metric("Entrate", solleciti.euro(cons_e), f"previste {solleciti.euro(prev_e)}", delta_color="off")
+        p2.metric("Uscite", solleciti.euro(cons_u), f"previste {solleciti.euro(prev_u)}", delta_color="off")
+        p3.metric("Avanzo / disavanzo", solleciti.euro(cons_e - cons_u), f"previsto {solleciti.euro(prev_e - prev_u)}", delta_color="off")
         if oggi_pv < ini_pv:
             st.caption("L'esercizio non è ancora iniziato.")
         elif oggi_pv <= fin_pv:
@@ -4561,7 +4669,7 @@ def pagina_spese():
                                 [nome_forn, codice_id if codice_id.isdigit() else None, None if codice_id.isdigit() else (codice_id or None)]).lastrowid
                         registra_spesa(w_conn, id_forn, nome_forn, num_sp.strip(), data_sp, descr_sp.strip() or cat_sp.split(" (")[0],
                                        categorie[cat_sp], totale_sp, iva_sp, modo_sp)
-                    st.session_state["flash"] = f"Spesa di € {totale_sp:,.2f} registrata" + (" e pagata." if modo_sp else ": risulta da pagare.")
+                    st.session_state["flash"] = f"Spesa di {solleciti.euro(totale_sp)} registrata" + (" e pagata." if modo_sp else ": risulta da pagare.")
                     st.rerun()
                 except Exception as ex_sp:
                     st.error(f"Errore nella registrazione della spesa: {ex_sp}")
@@ -4572,14 +4680,14 @@ def pagina_spese():
     nomi_cat = {r.codice: r.nome for r in df_cat.itertuples()}
     da_pagare = df_sp[df_sp["data_pagamento"].isna()] if not df_sp.empty else df_sp
     if not da_pagare.empty:
-        with st.expander(f"⏳ Spese da pagare: {len(da_pagare)}, totale € {da_pagare['totale'].sum():,.2f}", expanded=True):
+        with st.expander(f"⏳ Spese da pagare: {len(da_pagare)}, totale {solleciti.euro(da_pagare['totale'].sum())}", expanded=True):
             st.caption("Il pagamento si può registrare anche dalla «Prima nota».")
-            opz_pag = {f"{r.fornitore} · {r.numero_doc or 's.n.'} del {pd.to_datetime(r.data_doc).strftime('%d/%m/%Y')} · € {float(r.totale):,.2f}"
+            opz_pag = {f"{r.fornitore} · {r.numero_doc or 's.n.'} del {pd.to_datetime(r.data_doc).strftime('%d/%m/%Y')} · {solleciti.euro(float(r.totale))}"
                        + (f" · scade il {pd.to_datetime(r.data_scadenza).strftime('%d/%m/%Y')}" if pd.notna(r.data_scadenza) and r.data_scadenza else ""): int(r.id)
                        for r in da_pagare.itertuples()}
             scadute = da_pagare[da_pagare["data_scadenza"].notna() & (da_pagare["data_scadenza"] < datetime.date.today().isoformat())]
             if not scadute.empty:
-                st.warning(f"⚠️ {len(scadute)} spese con la scadenza di pagamento già passata: € {scadute['totale'].sum():,.2f}")
+                st.warning(f"⚠️ {len(scadute)} spese con la scadenza di pagamento già passata: {solleciti.euro(scadute['totale'].sum())}")
             with st.form("paga_spesa"):
                 q1, q2, q3 = st.columns([3, 1, 1])
                 sp_sel = q1.selectbox("Spesa", list(opz_pag))
@@ -4603,8 +4711,8 @@ def pagina_spese():
         nell_es = df_sp[(df_sp["data_doc"] >= str(ini_s)) & (df_sp["data_doc"] <= str(fin_s))]
         if not nell_es.empty:
             per_cat = nell_es.groupby("categoria_spesa")["totale"].sum().sort_values(ascending=False)
-            st.caption(f"Esercizio {etich_s}: € {nell_es['totale'].sum():,.2f} — " +
-                       " · ".join(f"{nomi_cat.get(c, c)} € {v:,.2f}" for c, v in per_cat.items()))
+            st.caption(f"Esercizio {etich_s}: {solleciti.euro(nell_es['totale'].sum())} — " +
+                       " · ".join(f"{nomi_cat.get(c, c)} {solleciti.euro(v)}" for c, v in per_cat.items()))
         st.dataframe(pd.DataFrame({
             "Data": pd.to_datetime(df_sp["data_doc"]).dt.strftime("%d/%m/%Y"), "Fornitore": df_sp["fornitore"], "Documento": df_sp["numero_doc"],
             "Descrizione": df_sp["causale_spesa"], "Categoria": df_sp["categoria_spesa"].map(lambda c: nomi_cat.get(c, c)),
@@ -4618,7 +4726,7 @@ def correggi_spesa(df_sp, categorie):
     """Correzione o eliminazione di una spesa dal registro: si aggiornano insieme il registro e le scritture di prima nota
     (acquisto e, se pagata a parte, pagamento)."""
     with st.expander("✏️ Correggi o elimina una spesa"):
-        etichette_sp = {f"{pd.to_datetime(r.data_doc).strftime('%d/%m/%Y')} · {r.fornitore} · {r.numero_doc or 's.n.'} · {r.causale_spesa} · € {float(r.totale):,.2f}": int(r.id)
+        etichette_sp = {f"{pd.to_datetime(r.data_doc).strftime('%d/%m/%Y')} · {r.fornitore} · {r.numero_doc or 's.n.'} · {r.causale_spesa} · {solleciti.euro(float(r.totale))}": int(r.id)
                         for r in df_sp.itertuples()}
         sp_id = st.selectbox("Spesa da correggere", list(etichette_sp.values()), index=None, placeholder="Scrivi per cercare (fornitore, descrizione…)",
                              format_func=lambda i: next(k for k, v in etichette_sp.items() if v == i), key="sp_corr_sel")
@@ -4920,7 +5028,7 @@ def scheda_disciplina(con_contabilita):
                                                label_visibility="collapsed",
                                                help="Persona del programma a cui assegnare la voce. Se il nome non coincide, scegli la persona giusta."))
                 for p in ammende:
-                    st.markdown(f"💶 **Ammenda alla società: € {p['importo']:,.2f}**" if p["importo"] else "💶 **Ammenda alla società** (importo da completare)")
+                    st.markdown(f"💶 **Ammenda alla società: {solleciti.euro(p['importo'])}**" if p["importo"] else "💶 **Ammenda alla società** (importo da completare)")
                 if st.form_submit_button("💾 Registra nel programma", type="primary", disabled=not (voci or ammende)):
                     try:
                         with db_write() as w_conn:
@@ -4973,7 +5081,7 @@ def scheda_disciplina(con_contabilita):
                 con_scad = a3.checkbox("Indico la scadenza", help="Se non la indichi resta «da completare».")
                 scad = a2.date_input("Scadenza", format="DD/MM/YYYY", disabled=not con_scad)
                 st.caption(f"Comunicato n. {r.numero} del {pd.to_datetime(r.data).strftime('%d/%m/%Y')}"
-                           + (f" · art. {r.articolo}" if r.articolo else "") + f" · € {float(r.importo):,.2f}")
+                           + (f" · art. {r.articolo}" if r.articolo else "") + f" · {solleciti.euro(float(r.importo))}")
                 if st.form_submit_button("➕ Registra il debito"):
                     if not forn.strip():
                         st.error("Indica a chi va pagata l'ammenda.")
@@ -4987,7 +5095,7 @@ def scheda_disciplina(con_contabilita):
                                                      quote.CONTO_MULTE, float(r.importo), 0.0, None, data_scadenza=str(scad) if con_scad else None)
                                 spesa = w_conn.execute("SELECT id FROM fatture_passive WHERE movimento_id = ? ORDER BY id DESC LIMIT 1", [mov]).fetchone()[0]
                                 w_conn.execute("UPDATE provvedimenti_disciplinari SET spesa_id = ? WHERE id = ?", [int(spesa), int(r.id)])
-                            st.session_state["flash"] = f"Ammenda di € {float(r.importo):,.2f} registrata come debito da pagare."
+                            st.session_state["flash"] = f"Ammenda di {solleciti.euro(float(r.importo))} registrata come debito da pagare."
                             st.rerun()
                         except Exception as ex_amm:
                             st.error(f"Errore nella registrazione dell'ammenda: {ex_amm}")
@@ -5011,7 +5119,7 @@ def scheda_disciplina(con_contabilita):
             if pd.notna(f) and f:
                 parti.append("fino al " + pd.to_datetime(f).strftime("%d/%m/%Y"))
             if pd.notna(i):
-                parti.append(f"€ {float(i):,.2f}" + (" · debito registrato" if pd.notna(s) else " · da registrare"))
+                parti.append(solleciti.euro(float(i)) + (" · debito registrato" if pd.notna(s) else " · da registrare"))
             return " · ".join(parti)
         st.dataframe(pd.DataFrame({
             "Comunicato": [f"n. {n} del {pd.to_datetime(d).strftime('%d/%m/%Y')}" for n, d in zip(df_reg["numero"], df_reg["data"])],
@@ -5067,14 +5175,21 @@ def importa_calendario(cat_sq):
 def compila_ruoli_campo(cat_sq, giocatori):
     """Ruolo in campo dei giocatori di una squadra: lo compila anche l'allenatore, che non apre la pagina Soci."""
     with st.expander("✏️ Compila i ruoli in campo"):
+        if st.checkbox("Mostra solo chi ha il ruolo da completare", key=f"ruoli_solo_{cat_sq}"):
+            giocatori = giocatori[[not qualifiche.testo(v) for v in giocatori["ruolo_campo"]]]
+            if giocatori.empty:
+                st.success("Tutti i ruoli sono compilati.")
+                return
+        elenco = list(giocatori.itertuples())
         with st.form(f"ruoli_campo_{cat_sq}"):
-            colonne = st.columns(3)
             scelti = {}
-            for n, r in enumerate(giocatori.itertuples()):
-                attuale = qualifiche.testo(r.ruolo_campo)
-                valori = [""] + qualifiche.RUOLI_CAMPO + ([attuale] if attuale and attuale not in qualifiche.RUOLI_CAMPO else [])
-                scelti[int(r.id)] = (attuale, colonne[n % 3].selectbox(r.denominazione, valori, index=valori.index(attuale),
-                                                                       format_func=lambda v: v or "da completare", key=f"ruolo_campo_{r.id}_{attuale}"))
+            # Una riga di colonne alla volta: su telefono le colonne si impilano e l'ordine alfabetico resta
+            for inizio in range(0, len(elenco), 3):
+                for colonna, r in zip(st.columns(3), elenco[inizio:inizio + 3]):
+                    attuale = qualifiche.testo(r.ruolo_campo)
+                    valori = [""] + qualifiche.RUOLI_CAMPO + ([attuale] if attuale and attuale not in qualifiche.RUOLI_CAMPO else [])
+                    scelti[int(r.id)] = (attuale, colonna.selectbox(r.denominazione, valori, index=valori.index(attuale),
+                                                                    format_func=lambda v: v or "da completare", key=f"ruolo_campo_{r.id}_{attuale}"))
             if st.form_submit_button("💾 Salva i ruoli", type="primary"):
                 cambiati = {aid: nuovo for aid, (prima, nuovo) in scelti.items() if nuovo != prima}
                 if not cambiati:
@@ -5088,6 +5203,31 @@ def compila_ruoli_campo(cat_sq, giocatori):
                         st.rerun()
                     except Exception as ex_ru:
                         st.error(f"Errore nel salvataggio dei ruoli: {ex_ru}")
+
+
+def togli_dalla_convocazione(ev, nomi, non_idonei):
+    """Toglie singoli giocatori da una convocazione salvata (gli altri restano); per toglierli tutti c'è «Elimina»."""
+    if len(nomi) < 2:
+        return
+    with st.expander("➖ Togli giocatori da questa convocazione"):
+        with st.form(f"sq_togli_{ev}_{len(nomi)}"):
+            via = st.multiselect("Da togliere", list(nomi), format_func=lambda a: ("🛑 " if a in non_idonei else "") + nomi[a],
+                                 placeholder="Scegli i nomi")
+            if not st.form_submit_button("➖ Togli dalla convocazione"):
+                return
+            if not via:
+                st.error("Scegli almeno un nome da togliere.")
+            elif len(via) == len(nomi):
+                st.error("Per toglierli tutti usa «Elimina questa convocazione».")
+            else:
+                distinta = not leggi_df("SELECT 1 FROM distinte_gara WHERE evento_id = ?", [ev]).empty
+                with db_write() as w_conn:
+                    for a in via:
+                        w_conn.execute("DELETE FROM presenze_evento WHERE evento_id = ? AND anagrafica_id = ? AND stato = 'CONVOCATO'", [ev, int(a)])
+                st.session_state["flash"] = (f"Tolti dalla convocazione: {', '.join(nomi[a] for a in via)}. Se avevi già mandato il messaggio, rimandalo."
+                                             + (" La distinta già compilata va corretta a parte." if distinta else ""))
+                st.session_state["sq_conv_sel_id"] = ev
+                st.rerun()
 
 
 def pagina_squadra():
@@ -5107,7 +5247,7 @@ def pagina_squadra():
         if not usate:
             st.info("Non hai ancora squadre assegnate: chiedi all'amministratore di indicarle nella pagina «Utenti e registro».")
             return
-    cat_sq = st.selectbox("Squadra", usate, key="sq_categoria")
+    cat_sq = st.selectbox("Squadra", usate, format_func=nome_squadra, key="sq_categoria")
     # Con la squadra c'è anche chi è registrato nello Staff ma gioca (dirigente/atleta, anche se altre volte fa l'allenatore)
     gioc_cat = df_gioc[df_gioc["categoria"].isin([cat_sq, "STAFF"])]
     nomi_sq = {int(r.id): r.denominazione for r in gioc_cat.itertuples()}
@@ -5124,12 +5264,13 @@ def pagina_squadra():
     if scheda_squadra == schede_squadra[4]:
         motivi_oggi = motivi_cert(datetime.date.today())
         st.dataframe(pd.DataFrame({
-            "Giocatore": gioc_cat["denominazione"], "Ruolo in campo": [qualifiche.testo(v) or "da completare" for v in gioc_cat["ruolo_campo"]],
-            "Telefono": gioc_cat["telefono"].fillna(""), "Email": gioc_cat["email"].fillna(""),
+            "Giocatore": gioc_cat["denominazione"],
             "Certificato medico": [f"🛑 {motivi_oggi[int(a)].removeprefix('certificato medico').lstrip(': ')}" if motivi_oggi[int(a)]
                                    else f"✅ valido fino al {pd.Timestamp(s).strftime('%d/%m/%Y')}" for a, s in zip(gioc_cat["id"], gioc_cat["scad"])],
+            "Ruolo in campo": [qualifiche.testo(v) or "da completare" for v in gioc_cat["ruolo_campo"]],
+            "Telefono": gioc_cat["telefono"].fillna(""), "Email": gioc_cat["email"].fillna(""),
             "Disciplina": [situazioni[int(a)][1] if int(a) in situazioni else "" for a in gioc_cat["id"]],
-        }), width="stretch", hide_index=True)
+        }), width="stretch", hide_index=True, column_config={"Giocatore": st.column_config.TextColumn(pinned=True)})
         st.caption(f"{len(gioc_cat)} giocatori attivi.")
         if utenti.puo_scrivere(utente_corrente()["ruolo"]) and nomi_sq:
             compila_ruoli_campo(cat_sq, gioc_cat)
@@ -5142,17 +5283,21 @@ def pagina_squadra():
             [cat_sq, str(datetime.date.today())])
         cal_righe = {int(r.id): r for r in df_cal.itertuples()}
         cal_id = st.selectbox(
-            "Partita da convocare", [None] + list(cal_righe), key=f"sq_cal_sel_{cat_sq}",
-            format_func=lambda i: "— Partita fuori dal calendario (inserisco i dati a mano) —" if i is None else (
+            "Partita da convocare", [0] + list(cal_righe), index=1 if cal_righe else 0, key=f"sq_cal_sel_{cat_sq}",  # proposta la più vicina
+            format_func=lambda i: "— Partita fuori dal calendario (inserisco i dati a mano) —" if not i else (  # 0 = fuori calendario
                 f"{pd.Timestamp(cal_righe[i].data).strftime('%d/%m/%Y')}" + (f" ore {cal_righe[i].ora}" if cal_righe[i].ora else "")
                 + (f" · {cal_righe[i].squadra_casa} - {cal_righe[i].squadra_ospite}" if valore_pulito(cal_righe[i].squadra_casa)
                    else (f" · contro {cal_righe[i].avversario}" if cal_righe[i].avversario else ""))),
             help="Le partite del calendario importato che non hanno ancora i convocati: data, ora, avversario e campo arrivano già compilati.")
         cal = cal_righe.get(cal_id)
+        cal_id = cal_id if cal else None
         st.markdown("**➕ Nuova convocazione**")
         # La data sta fuori dal modulo: cambiandola si aggiorna subito chi si può convocare
         data_cv = st.columns(3)[0].date_input("Data della partita", value=datetime.date.fromisoformat(str(cal.data)) if cal else datetime.date.today(),
                                               format="DD/MM/YYYY", key=f"sq_data_cv_{cat_sq}_{cal_id}")
+        if cal and str(data_cv) != str(cal.data):
+            st.warning(f"Stai spostando la partita del calendario dal {pd.Timestamp(cal.data).strftime('%d/%m/%Y')} al {data_cv:%d/%m/%Y}. "
+                       "Se è un'altra partita (es. un'amichevole), in «Partita da convocare» scegli «fuori dal calendario».")
         motivi_gara = motivi_cert(data_cv)
         convocabili = [a for a in nomi_sq if not motivi_gara[a]]
         # Fuori dal calendario in una data che ha già i convocati: non si somma nulla, si sostituisce solo su richiesta
@@ -5238,8 +5383,9 @@ def pagina_squadra():
             ev_sel = etich_ev[st.selectbox("Convocazione", list(etich_ev), key="sq_conv_sel",
                                            index=ids_ev.index(scelta_id) if scelta_id in ids_ev else 0)]
             riga_ev = df_ev[df_ev["id"] == ev_sel].iloc[0]
-            conv_nomi = leggi_df("SELECT a.denominazione FROM presenze_evento p JOIN anagrafiche a ON a.id = p.anagrafica_id "
-                                 "WHERE p.evento_id = ? AND p.stato = 'CONVOCATO'", [ev_sel])["denominazione"].tolist()
+            df_conv = leggi_df("SELECT p.anagrafica_id, a.denominazione FROM presenze_evento p JOIN anagrafiche a ON a.id = p.anagrafica_id "
+                               "WHERE p.evento_id = ? AND p.stato = 'CONVOCATO' ORDER BY a.denominazione", [ev_sel])
+            conv_nomi = df_conv["denominazione"].tolist()
             testo_cv = squadra.testo_convocazione({k: (None if pd.isna(v) else v) for k, v in riga_ev.items()}, conv_nomi, NOME_SOCIETA)
             motivi_salvata = motivi_cert(riga_ev["data"])
             fuori_regola = [a for a in leggi_df("SELECT anagrafica_id FROM presenze_evento WHERE evento_id = ? AND stato = 'CONVOCATO'",
@@ -5251,8 +5397,12 @@ def pagina_squadra():
             b1, b2 = st.columns([1, 1])
             b1.link_button("💬 Condividi su WhatsApp", "https://wa.me/?text=" + urllib.parse.quote(testo_cv),
                            help="Si apre WhatsApp: scegli il gruppo della squadra.")
-            if b2.button("🗑️ Elimina questa convocazione", key=f"sq_del_{ev_sel}"):
-                dal_calendario = valore_pulito(riga_ev["numero_gara"]) is not None
+            dal_calendario = valore_pulito(riga_ev["numero_gara"]) is not None
+            with b2.popover("🗑️ Elimina questa convocazione"):
+                st.markdown("Si cancella l'elenco dei convocati; la partita resta nel calendario." if dal_calendario
+                            else "Si cancellano la partita, i convocati e l'eventuale tabellino. Non si può recuperare.")
+                conferma = st.button("Sì, elimina la convocazione", key=f"sq_del_{ev_sel}", type="primary")
+            if conferma:
                 with db_write() as w_conn:
                     if dal_calendario:  # la partita resta nel calendario: si toglie solo l'elenco dei convocati
                         w_conn.execute("DELETE FROM presenze_evento WHERE evento_id = ?", [ev_sel])
@@ -5263,6 +5413,8 @@ def pagina_squadra():
                 st.session_state["flash"] = "Convocazione eliminata." + (" La partita resta nel calendario." if dal_calendario else "")
                 st.session_state.pop("sq_conv_sel_id", None)
                 st.rerun()
+            togli_dalla_convocazione(ev_sel, {int(r.anagrafica_id): r.denominazione for r in df_conv.itertuples()},
+                                     {int(a) for a in fuori_regola} if str(riga_ev["data"]) >= str(datetime.date.today()) else set())
 
     if scheda_squadra == schede_squadra[1]:
         p1, p2 = st.columns(2)
@@ -5396,15 +5548,18 @@ def pagina_utenti():
             st.code(pw, language=None)
         conn_ut = get_ro_conn()  # sempre aggiornata: ultimo accesso e blocchi cambiano a ogni tentativo di accesso
         try:
-            df_ut = pd.read_sql_query("SELECT id, nome_utente, nome, ruolo, squadre, attivo, ultimo_accesso, bloccato_fino FROM utenti ORDER BY attivo DESC, nome", conn_ut)
+            df_ut = pd.read_sql_query("SELECT id, nome_utente, nome, ruolo, squadre, attivo, ultimo_accesso, bloccato_fino, revisore FROM utenti "
+                                      "ORDER BY attivo DESC, nome", conn_ut)
         finally:
             conn_ut.close()
+        df_ut["ruolo"] = [utenti.ruolo_letto(r, v) for r, v in zip(df_ut["ruolo"], df_ut["revisore"])]
         if df_ut.empty:
             st.info("Nessun utente ancora: crea il primo qui sotto (per te stesso, come amministratore).")
         else:
             vista_ut = pd.DataFrame({
                 "Nome": df_ut["nome"], "Nome utente": df_ut["nome_utente"],
-                "Ruolo": df_ut["ruolo"].map(utenti.RUOLI), "Squadre": df_ut["squadre"].fillna("").str.replace(",", ", "),
+                "Ruolo": df_ut["ruolo"].map(utenti.RUOLI),
+                "Squadre": [", ".join(nome_squadra(s) for s in utenti.squadre_da_testo(v)) for v in df_ut["squadre"]],
                 "Attivo": df_ut["attivo"].map({1: "Sì", 0: "No"}),
                 "Ultimo accesso": pd.to_datetime(df_ut["ultimo_accesso"], errors="coerce").dt.strftime("%d/%m/%Y %H:%M").fillna("mai"),
             })
@@ -5418,7 +5573,7 @@ def pagina_utenti():
                                       help="Solo lettere minuscole, numeri, punto, trattino; da 3 a 30 caratteri.")
             n3, n4 = st.columns(2)
             ruolo_nu = n3.selectbox("Ruolo", list(utenti.RUOLI), format_func=utenti.RUOLI.get)
-            squadre_nu = n4.multiselect("Squadre (solo per allenatori e dirigenti di squadra)", squadre_possibili)
+            squadre_nu = n4.multiselect("Squadre (solo per allenatori e dirigenti di squadra)", squadre_possibili, format_func=nome_squadra)
             if st.form_submit_button("Crea l'utente", type="primary"):
                 utente_nu = utente_nu.strip().lower()
                 if not nome_nu.strip():
@@ -5433,8 +5588,8 @@ def pagina_utenti():
                     pw_nu = utenti.password_provvisoria()
                     try:
                         with db_write() as w_conn:
-                            w_conn.execute("INSERT INTO utenti (nome_utente, nome, ruolo, squadre, password_hash) VALUES (?, ?, ?, ?, ?)",
-                                           [utente_nu, nome_nu.strip(), ruolo_nu, ",".join(squadre_nu) if ruolo_nu == "ALLENATORE" else None,
+                            w_conn.execute("INSERT INTO utenti (nome_utente, nome, ruolo, revisore, squadre, password_hash) VALUES (?, ?, ?, ?, ?, ?)",
+                                           [utente_nu, nome_nu.strip(), *utenti.ruolo_da_salvare(ruolo_nu), ",".join(squadre_nu) if ruolo_nu == "ALLENATORE" else None,
                                             utenti.cifra_password(pw_nu)])
                         st.session_state["ut_password_nuova"] = (nome_nu.strip(), pw_nu)
                         st.rerun()
@@ -5449,7 +5604,7 @@ def pagina_utenti():
             with st.form(f"modifica_utente_{uid}"):
                 m1, m2 = st.columns(2)
                 ruolo_mod = m1.selectbox("Ruolo", list(utenti.RUOLI), index=list(utenti.RUOLI).index(riga["ruolo"]), format_func=utenti.RUOLI.get)
-                squadre_mod = m2.multiselect("Squadre (solo per allenatori e dirigenti di squadra)", squadre_possibili,
+                squadre_mod = m2.multiselect("Squadre (solo per allenatori e dirigenti di squadra)", squadre_possibili, format_func=nome_squadra,
                                              default=[s for s in utenti.squadre_da_testo(riga["squadre"]) if s in squadre_possibili])
                 attivo_mod = st.checkbox("Attivo (può entrare)", value=bool(riga["attivo"]),
                                          help="Chi lascia la società va disattivato, non cancellato: il registro attività resta leggibile.")
@@ -5462,8 +5617,8 @@ def pagina_utenti():
                         st.error("Scegli almeno una squadra per l'allenatore.")
                     else:
                         with db_write() as w_conn:
-                            w_conn.execute("UPDATE utenti SET ruolo = ?, squadre = ?, attivo = ?, tentativi_falliti = 0, bloccato_fino = NULL WHERE id = ?",
-                                           [ruolo_mod, ",".join(squadre_mod) if ruolo_mod == "ALLENATORE" else None, int(attivo_mod), uid])
+                            w_conn.execute("UPDATE utenti SET ruolo = ?, revisore = ?, squadre = ?, attivo = ?, tentativi_falliti = 0, bloccato_fino = NULL WHERE id = ?",
+                                           [*utenti.ruolo_da_salvare(ruolo_mod), ",".join(squadre_mod) if ruolo_mod == "ALLENATORE" else None, int(attivo_mod), uid])
                         st.session_state["flash"] = f"Utente {riga['nome']} aggiornato."
                         st.rerun()
             if st.button("🔑 Genera una nuova password provvisoria", key="ut_reset",

@@ -29,5 +29,5 @@ assert sel and any(o.startswith("40.01.010") for o in sel[0].options), [o for o 
 sel[0].set_value([o for o in sel[0].options if o.startswith("40.01.010")][0]).run()
 assert not at.exception, at.exception
 tot = [m for m in at.metric if m.label.startswith("Totale 40.01.010")]
-assert tot and "65.00" in tot[0].value, [(m.label, m.value) for m in at.metric]
+assert tot and tot[0].value == "€ 65,00", [(m.label, m.value) for m in at.metric]
 print("TUTTO OK")

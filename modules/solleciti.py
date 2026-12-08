@@ -18,9 +18,10 @@ SEGNAPOSTO = {
 }
 
 
-def euro(valore):
-    """Importo all'italiana: € 1.234,50."""
-    return "€ " + f"{valore:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+def euro(valore, decimali=2):
+    """Importo all'italiana: € 1.234,50. Un resto che arrotonda a zero non porta il segno meno."""
+    testo = f"{round(float(valore), decimali) + 0.0:,.{decimali}f}"  # + 0.0 trasforma -0.0 in 0.0
+    return "€ " + testo.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 class _Segnaposto(dict):

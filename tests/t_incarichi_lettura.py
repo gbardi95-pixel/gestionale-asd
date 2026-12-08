@@ -25,5 +25,5 @@ at.session_state["pagina_test"] = "pagina_soci"
 at.run()
 vai(at, "soci_scheda", "Storico")
 assert [x for x in at.dataframe if "Incarico" in x.value.columns][0].value["Persona"].tolist() == ["Fabio Carica"]
-assert not [b for b in at.button if b.label.startswith(("💾 Aggiungi", "💾 Salva la correzione", "🗑️"))]
+assert not [b for b in at.button if b.label.startswith(("💾 Aggiungi", "💾 Salva la correzione", "🗑️", "Sì, elimina"))]
 print("storico incarichi OK")
