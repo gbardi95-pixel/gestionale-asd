@@ -1,6 +1,5 @@
 """Apre una per una tutte le schede di tutte le pagine: nessuna deve dare errore (anche se le schede non si vedono insieme)."""
-import ast
-from base_test import prepara, nuovo, db
+from base_test import prepara, nuovo, db, elenchi_schede
 
 f = prepara("t_schede")
 nuovo(f, "pagina_soci")  # crea il database
@@ -11,11 +10,7 @@ c.execute("INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, categori
 did = c.execute("INSERT INTO distinte_gara (data_gara, squadra_casa, squadra_ospite) VALUES ('2026-01-10', 'Squadra A', 'Squadra B')").lastrowid
 c.commit()
 
-albero = ast.parse(open("app.py", encoding="utf-8").read())
-elenchi = {}
-for n in ast.walk(albero):
-    if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id.startswith("schede_") and isinstance(n.value, ast.List):
-        elenchi[n.targets[0].id] = [e.value for e in n.value.elts]
+elenchi = elenchi_schede()  # da app.py e dai file delle pagine
 
 # (pagina, nome elenco, chiave, impostazioni di sessione)
 PAGINE = [("pagina_soci", "schede_soci", "soci_scheda", {}),

@@ -23,7 +23,16 @@ def prepara(nome, segreti='APP_PASSWORD = "prova"\nNOME_SOCIETA = "ASD Prova"\n'
         os.environ.pop(k, None)
     sys.path.insert(0, T)
     f = os.path.join(T, "app.py")
-    s = open(f, encoding="utf-8").read().replace("pagina.run()", "_scelta = st.session_state.get('pagina_test')\nglobals()[_scelta]() if _scelta else pagina.run()")
+    # la funzione da provare può stare in app.py o in uno dei file delle pagine (modules/pagine)
+    s = open(f, encoding="utf-8").read().replace("pagina.run()", "_scelta = st.session_state.get('pagina_test')\n"
+        "if _scelta and _scelta not in globals():\n"
+        "    import glob as _glob, importlib as _importlib\n"
+        "    for _file in sorted(_glob.glob(os.path.join('modules', 'pagine', '*.py'))):\n"
+        "        _modulo = _importlib.import_module('modules.pagine.' + os.path.basename(_file)[:-3])\n"
+        "        if hasattr(_modulo, _scelta):\n"
+        "            globals()[_scelta] = getattr(_modulo, _scelta)\n"
+        "            break\n"
+        "globals()[_scelta]() if _scelta else pagina.run()")
     open(f, "w", encoding="utf-8").write(s)
     return f
 
@@ -52,16 +61,24 @@ def campo(elenco, etichetta):
     return [x for x in elenco if x.label.startswith(etichetta)][0]
 
 
+def elenchi_schede():
+    """Gli elenchi «schede_…» scritti nel codice: in app.py e nei file delle pagine (modules/pagine)."""
+    import ast, glob
+    elenchi = {}
+    for file in ["app.py"] + sorted(glob.glob(os.path.join("modules", "pagine", "*.py"))):
+        for n in ast.walk(ast.parse(open(file, encoding="utf-8").read())):
+            if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id.startswith("schede_") and isinstance(n.value, ast.List):
+                elenchi[n.targets[0].id] = [e.value for e in n.value.elts]
+    return elenchi
+
+
 def vai(at, chiave, inizio):
     """Sceglie la scheda di una pagina (le schede non si vedono più tutte insieme) e rilancia la pagina."""
-    import ast
-    albero = ast.parse(open("app.py", encoding="utf-8").read())
-    for n in ast.walk(albero):
-        if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id.startswith("schede_") and isinstance(n.value, ast.List):
-            for e in n.value.elts:
-                if e.value.split(" ", 1)[-1].startswith(inizio) or e.value.startswith(inizio):
-                    at.session_state[chiave] = e.value
-                    at.run()
-                    assert not at.exception, at.exception
-                    return at
+    for etichette in elenchi_schede().values():
+        for e in etichette:
+            if e.split(" ", 1)[-1].startswith(inizio) or e.startswith(inizio):
+                at.session_state[chiave] = e
+                at.run()
+                assert not at.exception, at.exception
+                return at
     raise AssertionError(f"scheda non trovata: {inizio}")

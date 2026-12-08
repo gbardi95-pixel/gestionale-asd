@@ -4,7 +4,6 @@ import difflib
 import hashlib
 import hmac
 import importlib
-import io
 import json
 import os
 import re
@@ -15,16 +14,15 @@ import urllib.parse
 import warnings
 import pandas as pd
 import streamlit as st
-from contextlib import contextmanager
 from pathlib import Path
 
 
 def _ricarica_moduli_cambiati():
     """Dopo una pubblicazione il server resta acceso: se in quel momento nessuno aveva l'app aperta,
-    Streamlit rilegge app.py ma tiene in memoria i vecchi file di modules/. Qui, se quei file sono
+    Streamlit rilegge app.py ma tiene in memoria i vecchi file di modules/ (pagine comprese). Qui, se quei file sono
     cambiati, si scartano insieme alle memorie costruite con il codice vecchio."""
     impronta = hashlib.sha256()
-    for file in sorted((Path(__file__).resolve().parent / "modules").glob("*.py")):
+    for file in sorted((Path(__file__).resolve().parent / "modules").rglob("*.py")):
         impronta.update(file.name.encode() + file.read_bytes())
     impronta = impronta.hexdigest()
     # Il lucchetto e l'impronta stanno in sys, che sopravvive alle riesecuzioni di app.py
@@ -44,9 +42,19 @@ def _ricarica_moduli_cambiati():
 
 _ricarica_moduli_cambiati()  # deve stare prima degli import da modules
 
-from modules import backup, calendario, disciplina, distinte, esercizio, estratti, f24, fattura_xml, incarichi, lavoro_sportivo, libro_soci, preventivo, qualifiche, quote, rendiconto_pdf, ricevuta_pdf, scadenze, solleciti, sportbit, squadra, tesseramento, utenti
+from modules import calendario, disciplina, distinte, esercizio, estratti, f24, fattura_xml, incarichi, lavoro_sportivo, libro_soci, preventivo, qualifiche, quote, rendiconto_pdf, ricevuta_pdf, scadenze, solleciti, sportbit, squadra, tesseramento, utenti
 from modules import cap as cap_comuni
-from modules.db import ERRORE_ESERCIZIO_CHIUSO, PIANO_DEI_CONTI_ASD, _turso_credentials, connessione_replica, get_connection, init_db, usa_turso, versione_schema_db
+from modules.db import init_db, usa_turso, versione_schema_db
+from modules.pagine import comune
+from modules.pagine.comune import (ACCESSO_GENERALE, utente_corrente, etichetta_utente, pagina_corrente, scrivi_accesso, _cambia_password,
+    CATEGORIE_LISTA, ETICHETTE_SQUADRE, nome_squadra, db_write, get_ro_conn, sincronizza_letture, leggi_df, excel_da_fogli,
+    leggi_impostazione, salva_impostazioni, SQL_NON_EROGAZIONE, mese_inizio_esercizio, esercizio_corrente, movimenti_costi_ricavi,
+    parametri_esercizio, dati_quote, ripristina_scelta, puo_salvare, scheda_attiva, GIORNI_PROMEMORIA_BACKUP)
+from modules.pagine.account import pagina_account
+from modules.pagine.utenti import pagina_utenti
+from modules.pagine.piano_conti import pagina_piano_conti
+from modules.pagine.preventivo import pagina_preventivo
+from modules.pagine.backup import pagina_backup
 
 # ---------------------------------------------------------
 # INIZIALIZZAZIONE & CACHING RESOURCE DB
@@ -90,13 +98,6 @@ except Exception:
 
 st.set_page_config(page_title=APP_TITLE, layout="wide", page_icon="⚽")
 
-# ---------------------------------------------------------
-# ACCESSO: utenti personali (pagina «Utenti e registro») oppure password generale
-# APP_PASSWORD dei Secrets, che resta l'accesso d'emergenza dell'amministratore
-# ---------------------------------------------------------
-ACCESSO_GENERALE = {"id": None, "nome_utente": "", "nome": "Amministratore (password generale)", "ruolo": "ADMIN",
-                    "squadre": [], "cambio_password": False}
-
 # Accessi personali con ruoli: si attivano scrivendo ACCESSI_PERSONALI = true nei Secrets.
 # Finché sono spenti resta la password unica e il registro attività annota cosa viene fatto, non chi lo fa.
 try:
@@ -104,38 +105,17 @@ try:
 except Exception:
     ACCESSI_PERSONALI = False
 
+# Le pagine (modules/pagine) leggono questi valori dal file comune: si aggiornano qui a ogni apertura
+comune.VERSIONE_SCHEMA_DB = VERSIONE_SCHEMA_DB
+comune.NOME_SOCIETA = NOME_SOCIETA
+comune.ACCESSI_PERSONALI = ACCESSI_PERSONALI
+
 def _password_generale():
     try:
         password = st.secrets.get("APP_PASSWORD")
     except Exception:
         password = None
     return password or os.environ.get("APP_PASSWORD")
-
-def utente_corrente():
-    return (st.session_state.get("utente") if ACCESSI_PERSONALI else None) or ACCESSO_GENERALE
-
-def etichetta_utente(utente):
-    return f"{utente['nome']} ({utente['nome_utente']})" if utente.get("nome_utente") else utente["nome"]
-
-def pagina_corrente():
-    p = globals().get("pagina")
-    return getattr(p, "title", "") if p is not None else ""
-
-def scrivi_accesso(operazione):
-    """Scritture legate all'accesso (tentativi, cambio password): valgono anche per i profili di sola consultazione."""
-    conn = get_connection()
-    try:
-        risultato = operazione(conn)
-        conn.commit()
-        return risultato
-    finally:
-        conn.close()
-
-def _cambia_password(utente, nuova):
-    def scrivi(conn):
-        conn.execute("UPDATE utenti SET password_hash = ?, cambio_password = 0 WHERE id = ?", [utenti.cifra_password(nuova), utente["id"]])
-        utenti.annota(conn, etichetta_utente(utente), "Accesso", "password cambiata")
-    scrivi_accesso(scrivi)
 
 def _scrivi_cookie_ricordami(valore, giorni):
     """Salva (o con giorni 0 cancella) la chiave «ricordami» nel browser; la legge st.context.cookies alla prossima apertura."""
@@ -272,119 +252,13 @@ def _verifica_accesso():
                         st.rerun()
             st.stop()
 
-# Squadre / inquadramenti: allineati ai valori ammessi dal vincolo CHECK del database
-CATEGORIE_LISTA = ["STAFF", "PRIMA_SQUADRA", "JUNIORES", "ALLIEVI", "GIOVANISSIMI", "SCUOLA_CALCIO"]
-ETICHETTE_SQUADRE = {"PRIMA_SQUADRA": "Prima squadra", "JUNIORES": "Juniores", "ALLIEVI": "Allievi", "GIOVANISSIMI": "Giovanissimi",
-                     "SCUOLA_CALCIO": "Scuola calcio", "STAFF": "Staff"}
-
-
-def nome_squadra(codice):
-    """Nome leggibile della squadra o categoria; un valore sconosciuto resta com'è, uno mancante è vuoto."""
-    return ETICHETTE_SQUADRE.get(codice, qualifiche.testo(codice))
-
 
 def conta(n, uno, tanti):
     """«1 spesa», «3 spese»."""
     return f"{n} {uno if n == 1 else tanti}"
 
-# ---------------------------------------------------------
-# HELPER DB & FUNZIONI UTILITY
-# ---------------------------------------------------------
-@contextmanager
-def db_write():
-    """Context manager per transazioni di scrittura compatibile con SQLite e Turso/libsql.
-
-    Ogni salvataggio finisce nel registro attività con l'utente, la pagina e le tabelle modificate.
-    """
-    utente = utente_corrente()
-    if not utenti.puo_scrivere(utente["ruolo"]):
-        st.error("Il tuo profilo è di sola consultazione: le modifiche non vengono salvate.")
-        st.stop()
-    conn = get_connection()
-    registrata = utenti.ConnessioneRegistrata(conn)
-    try:
-        try:
-            conn.execute("PRAGMA foreign_keys = ON;")
-        except Exception:
-            pass
-        yield registrata
-        if registrata.operazioni:
-            utenti.annota(conn, etichetta_utente(utente), pagina_corrente(), utenti.riassunto_operazioni(registrata.operazioni))
-        conn.commit()
-        sincronizza_letture()  # la copia locale per le letture riceve subito la modifica
-        st.cache_data.clear()  # i dati sono cambiati: le letture in memoria vanno rifatte
-    except Exception as ex:
-        try:
-            conn.rollback()
-        except Exception:
-            pass
-        if ERRORE_ESERCIZIO_CHIUSO in str(ex):
-            st.error("Non salvato: la data cade in un esercizio chiuso dopo l'approvazione del rendiconto. "
-                     "Per correggerlo l'amministratore deve prima riaprirlo (Prima nota → Fine anno → Apertura e chiusura esercizio).")
-            st.stop()
-        raise
-    finally:
-        conn.close()
-
-def get_ro_conn():
-    """Connessione per letture che devono essere sempre aggiornate (controlli prima di salvare)."""
-    return get_connection()
-
 # pandas avvisa a ogni lettura che la connessione Turso non è sqlite3: funziona, l'avviso riempie solo i log
 warnings.filterwarnings("ignore", message="pandas only supports SQLAlchemy connectable")
-
-@st.cache_resource(show_spinner="Preparazione dei dati…")
-def _connessione_letture(versione_schema=None):
-    """Connessione tenuta aperta per le letture: la copia locale del database Turso se disponibile, altrimenti Turso diretto.
-    versione_schema: con una nuova struttura del database si riparte da una copia nuova."""
-    replica = connessione_replica()
-    return {"conn": replica or get_connection(), "lock": threading.Lock(), "replica": replica is not None, "ultima_sync": time.time()}
-
-def sincronizza_letture(forza=True):
-    """Riallinea la copia locale con Turso (dopo un salvataggio, con «Ricarica dati» o se sono passati 5 minuti).
-    Se non ci riesce, le letture passano a Turso diretto: meglio lente che con dati vecchi."""
-    risorsa = _connessione_letture(VERSIONE_SCHEMA_DB)
-    if not risorsa["replica"] or (not forza and time.time() - risorsa["ultima_sync"] < 300):
-        return
-    with risorsa["lock"]:
-        try:
-            risorsa["conn"].sync()
-            risorsa["ultima_sync"] = time.time()
-        except Exception:
-            risorsa["conn"] = get_connection()
-            risorsa["replica"] = False
-
-@st.cache_data(ttl=6 * 3600, show_spinner=False)
-def leggi_df(sql, params=None):
-    """Lettura dal database tenuta in memoria fino a 6 ore, così i clic sulla pagina non rifanno le query su Turso.
-
-    La memoria si svuota a ogni salvataggio fatto dall'app (db_write) e con il pulsante «Ricarica dati».
-    """
-    sincronizza_letture(forza=False)  # le modifiche fatte da fuori dall'app arrivano entro 5 minuti
-    risorsa = _connessione_letture(VERSIONE_SCHEMA_DB)
-    parametri = list(params) if params else None
-    with risorsa["lock"]:
-        try:
-            return pd.read_sql_query(sql, risorsa["conn"], params=parametri)
-        except Exception:
-            # Connessione scaduta o interrotta: se ne apre una nuova e si riprova una volta
-            try:
-                risorsa["conn"].close()
-            except Exception:
-                pass
-            risorsa["conn"] = get_connection()
-            risorsa["replica"] = False
-            return pd.read_sql_query(sql, risorsa["conn"], params=parametri)
-
-@st.cache_data(show_spinner=False, max_entries=20)
-def excel_da_fogli(fogli, titolo=None):
-    """File Excel con un foglio per ogni (nome, tabella); il titolo va in cima al primo foglio.
-    Tenuto in memoria: la pagina non lo ricrea a ogni clic se i dati non sono cambiati."""
-    buffer = io.BytesIO()
-    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-        for i, (nome, df) in enumerate(fogli):
-            backup.scrivi_foglio(writer, nome, df, riga_titolo=titolo if i == 0 else None)
-    return buffer.getvalue()
 
 def get_conto_id(conn, codice):
     """Restituisce l'ID del conto dal Piano dei Conti verificandone l'esistenza."""
@@ -521,19 +395,8 @@ def indice_cap():
     except Exception:
         return None
 
-def leggi_impostazione(chiave, predefinito=""):
-    """Valore salvato nella tabella impostazioni (testi e preferenze dell'app), o il predefinito."""
-    df = leggi_df("SELECT valore FROM impostazioni WHERE chiave = ?", [chiave])
-    return str(df["valore"].iloc[0]) if not df.empty and df["valore"].iloc[0] is not None else predefinito
-
-def salva_impostazioni(w_conn, valori):
-    for chiave, valore in valori.items():
-        w_conn.execute("INSERT INTO impostazioni (chiave, valore) VALUES (?, ?) ON CONFLICT(chiave) DO UPDATE SET valore = excluded.valore",
-                       [chiave, str(valore)])
-
 # Ricevute per donazioni: vanno sul conto Erogazioni liberali e non contano come quote versate
 CAUSALE_EROGAZIONE = "Erogazione Liberale"
-SQL_NON_EROGAZIONE = "causale NOT LIKE 'Erogazione Liberale%'"
 
 CAMPI_SOCIETA = {
     "societa_denominazione": "Denominazione",
@@ -673,18 +536,6 @@ def dividi_incasso(aid, data_ric, num_ric, tipo_causale, importo, pregresso, div
         raise ValueError(errore_num)
     return quota_ric, erog_ric, num_erog
 
-def mese_inizio_esercizio():
-    """Mese di inizio dell'esercizio sociale (1 = anno solare, 7 = stagione sportiva 1/7-30/6), impostabile dall'app."""
-    df = leggi_df("SELECT valore FROM impostazioni WHERE chiave = 'mese_inizio_esercizio'")
-    try:
-        return int(df["valore"].iloc[0]) if not df.empty else 1
-    except (TypeError, ValueError):
-        return 1
-
-def esercizio_corrente():
-    """(inizio, fine, etichetta) dell'esercizio in corso oggi."""
-    return esercizio.periodo_esercizio(datetime.date.today(), mese_inizio_esercizio())
-
 def stagione_sportiva(data=None):
     """(inizio, fine, etichetta) della stagione sportiva (1/7-30/6) che contiene la data (se manca, oggi). Vale per statistiche e disciplina,
     anche quando la contabilità segue un esercizio diverso."""
@@ -730,38 +581,6 @@ def proventi_commerciali_soglia_398(anno):
                       WHERE c.movimento_id = m.id AND pc.codice LIKE '10.01.%')
         """, [str(anno)])["tot"].iloc[0]
     return round(float(sponsor) + float(diretti), 2)
-
-def movimenti_costi_ricavi(inizio, fine):
-    """Totali dare e avere di ogni conto di costo e di ricavo nel periodo (per preventivo e rendiconto)."""
-    return leggi_df(
-        """
-        SELECT p.codice, p.tipo, COALESCE(SUM(r.dare), 0.0) AS dare, COALESCE(SUM(r.avere), 0.0) AS avere
-        FROM righe_prima_nota r
-        JOIN movimenti_prima_nota m ON m.id = r.movimento_id
-        JOIN piano_dei_conti p ON p.id = r.sottoconto_id
-        WHERE m.data_registrazione BETWEEN ? AND ? AND p.tipo IN ('RICAVO', 'COSTO')
-        GROUP BY p.codice, p.tipo
-        """, [str(inizio), str(fine)])
-
-def parametri_esercizio(etichetta):
-    """Costi e quote impostati per l'esercizio (vuoto se non ancora impostati)."""
-    return leggi_df("SELECT voce, categoria, costo_societa, quota_richiesta FROM parametri_stagione WHERE esercizio = ?", [etichetta])
-
-def dati_quote(inizio, fine):
-    """Tesserati attivi con i dati per calcolare la quota, e quanto ha versato ognuno nell'esercizio (escluse le quote pregresse)."""
-    df_tess = leggi_df(
-        """
-        SELECT a.id AS anagrafica_id, a.denominazione, t.categoria, t.tipo_tessera, t.gioca, t.numero_scheda_attivita,
-               t.socio_altra_societa, t.quota_stagionale
-        FROM tesserati_calcio t JOIN anagrafiche a ON a.id = t.anagrafica_id
-        WHERE t.stato = 'ATTIVO'
-        ORDER BY a.denominazione
-        """)
-    df_vers = leggi_df(
-        "SELECT anagrafica_id, SUM(importo) AS versato FROM ricevute_istituzionali "
-        "WHERE credito_pregresso = 0 AND data_emissione BETWEEN ? AND ? AND " + SQL_NON_EROGAZIONE + " GROUP BY anagrafica_id",
-        [str(inizio), str(fine)])
-    return df_tess, df_vers
 
 def crediti_residui(etichetta, inizio, fine, tipo):
     """Crediti ancora da incassare a fine esercizio, persona per persona (tipo SOCIO) o sponsor per sponsor (tipo SPONSOR).
@@ -1100,34 +919,6 @@ def pagina_dashboard():
                         w2.caption("Email mancante")
     else:
         st.success("✅ Tutti i tesserati che giocano risultano con certificato medico in corso di validità.")
-
-# ---------------------------------------------------------
-# 2. SOCI, ATLETI & DIRIGENZA
-# ---------------------------------------------------------
-def ripristina_scelta(chiave, predefinita):
-    """Un tocco sulla voce già scelta la deselezionerebbe e la pagina tornerebbe alla prima: si rimette l'ultima scelta."""
-    if st.session_state.get(chiave) is None:
-        st.session_state[chiave] = st.session_state.get(chiave + "__u", predefinita)
-
-def puo_salvare():
-    """False per i profili in sola lettura: moduli e pulsanti che salvano non si mostrano."""
-    return utenti.puo_scrivere(utente_corrente()["ruolo"])
-
-def scheda_attiva(etichette, chiave):
-    """Selettore di schede che ricorda dove sei, anche dopo un salvataggio o se il telefono ricarica la pagina (la scheda resta nell'indirizzo).
-    Al posto di st.tabs, che su telefono può tornare alla prima scheda. Si mostra solo il contenuto della scheda scelta."""
-    if chiave not in st.session_state:
-        try:
-            posizione = int(st.query_params.get(chiave, 0))
-        except (TypeError, ValueError):
-            posizione = 0
-        st.session_state[chiave] = etichette[posizione] if 0 <= posizione < len(etichette) else etichette[0]
-    ripristina_scelta(chiave, etichette[0])
-    scelta = st.pills("Sezione", etichette, key=chiave, label_visibility="collapsed") or etichette[0]
-    st.session_state[chiave + "__u"] = scelta
-    if st.query_params.get(chiave) != str(etichette.index(scelta)):
-        st.query_params[chiave] = str(etichette.index(scelta))
-    return scelta
 
 
 def avviso_presidente(conn, carica):
@@ -4155,294 +3946,12 @@ def pagina_prima_nota():
                                                "In prima nota": ["✅" if pd.notna(x) else "❌" for x in abbinati_ec["riga_id"]]}),
                                  width="stretch", hide_index=True)
 
-# ---------------------------------------------------------
-# 8. PIANO DEI CONTI ASD
-# ---------------------------------------------------------
-def pagina_piano_conti():
-    st.subheader("🌳 Struttura del Piano dei Conti ASD (Legge 398/91)")
-
-    if st.button("🔄 Ripopola / Aggiorna Piano dei Conti Predefinito"):
-        try:
-            with db_write() as w_conn:
-                for row in PIANO_DEI_CONTI_ASD:
-                    w_conn.execute(
-                        """
-                        INSERT INTO piano_dei_conti (codice, nome, tipo, livello) VALUES (?, ?, ?, ?)
-                        ON CONFLICT(codice) DO UPDATE SET nome = excluded.nome, tipo = excluded.tipo, livello = excluded.livello
-                        """,
-                        [str(row[0]), str(row[1]), str(row[2]), int(row[3])]
-                    )
-            st.session_state["flash"] = "Piano dei Conti ripopolato ed aggiornato con successo senza perdita di storico!"
-            st.rerun()
-        except Exception as ex_pdc:
-            st.error(f"Errore durante il ripopolamento del Piano dei Conti: {ex_pdc}")
-
-    df_pdc = leggi_df("SELECT codice, nome, tipo, livello FROM piano_dei_conti ORDER BY codice")
-    st.dataframe(df_pdc, width="stretch")
-
-
-GIORNI_PROMEMORIA_BACKUP = 7
-
-def registra_backup():
-    """Al download della copia completa si salva la data, da cui parte il promemoria settimanale."""
-    try:
-        with db_write() as w_conn:
-            salva_impostazioni(w_conn, {"ultimo_backup": datetime.date.today().isoformat()})
-    except Exception:
-        pass  # il download non deve fallire se la data non si salva
-
 def giorni_da_ultimo_backup():
     """Giorni passati dall'ultima copia completa scaricata, None se non ne è mai stata scaricata una."""
     try:
         return (datetime.date.today() - datetime.date.fromisoformat(leggi_impostazione("ultimo_backup"))).days
     except ValueError:
         return None
-
-def pagina_backup():
-    st.subheader("💾 Backup ed esportazioni in Excel")
-    with st.expander("⏱️ Diagnostica velocità del database"):
-        st.caption("Misura quanto impiega una lettura ad andare e tornare dal database. Sotto i 30 ms l'app è rapida; "
-                   "oltre i 100 ms ogni pagina aperta per la prima volta richiede circa un secondo.")
-        if st.button("Misura adesso", key="diag_misura"):
-            def media_ms(conn):
-                tempi = []
-                for _ in range(5):
-                    t0 = time.perf_counter()
-                    conn.execute("SELECT 1").fetchall()
-                    tempi.append((time.perf_counter() - t0) * 1000)
-                return sum(tempi[1:]) / 4
-            risorsa = _connessione_letture(VERSIONE_SCHEMA_DB)
-            with risorsa["lock"]:
-                ms_letture = media_ms(risorsa["conn"])
-            conn_diretta = get_ro_conn()
-            try:
-                ms_diretto = media_ms(conn_diretta)
-            finally:
-                conn_diretta.close()
-            url_db = str(_turso_credentials()[0] or "")  # solo l'indirizzo, il token non viene mostrato
-            regione = url_db.split(".", 1)[1].split(".turso")[0] if usa_turso() and "." in url_db else "database locale"
-            d1, d2, d3 = st.columns(3)
-            d1.metric("Lettura dati nell'app", f"{ms_letture:.1f} ms", "copia locale" if risorsa["replica"] else "diretta su Turso", delta_color="off")
-            d2.metric("Viaggio fino al database", f"{ms_diretto:.0f} ms", "per salvataggi e controlli", delta_color="off")
-            d3.metric("Regione del database", regione)
-    st.caption("I file si preparano al momento leggendo i dati aggiornati dal database. Conservali in un posto sicuro "
-               "(per esempio Google Drive): contengono dati personali di soci e tesserati.")
-    oggi_txt = datetime.date.today().strftime("%Y-%m-%d")
-    MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-
-    st.markdown("#### 🗄️ Copia di sicurezza completa")
-    st.write("Un foglio per ogni tabella del database, con tutte le righe e le colonne. "
-             "Il modello Word delle distinte non è incluso: si scarica dalla pagina «Distinte di gara».")
-    if st.button("Prepara la copia completa", key="bk_completo"):
-        try:
-            with st.spinner("Lettura di tutte le tabelle…"):
-                conn_bk = get_ro_conn()
-                try:
-                    st.session_state["bk_completo_file"] = backup.backup_completo(conn_bk, VERSIONE_SCHEMA_DB)
-                finally:
-                    conn_bk.close()
-        except Exception as ex_bk:
-            st.error(f"Errore nella preparazione della copia: {ex_bk}")
-    if "bk_completo_file" in st.session_state:
-        file_bk, conteggi_bk = st.session_state["bk_completo_file"]
-        st.download_button("📥 Scarica la copia completa (.xlsx)", file_bk, file_name=f"backup_gestionale_{oggi_txt}.xlsx", mime=MIME_XLSX,
-                           on_click=registra_backup)
-        st.caption(f"{len(conteggi_bk)} tabelle, {sum(c['Righe'] for c in conteggi_bk)} righe in tutto.")
-    ultimo_bk = leggi_impostazione("ultimo_backup")
-    st.caption(f"Ultima copia completa scaricata: {'/'.join(reversed(ultimo_bk.split('-'))) if ultimo_bk else 'mai'}. "
-               f"L'app ricorda di farne una ogni {GIORNI_PROMEMORIA_BACKUP} giorni.")
-
-    st.markdown("---")
-    st.markdown("#### 📊 Esportazione dell'esercizio per il commercialista")
-    st.write("Prima nota, totali per conto, ricevute, fatture e incassi degli sponsor, spese, compensi e rimborsi "
-             "dell'esercizio scelto, con nomi e importi già leggibili.")
-    mese_ini_bk = mese_inizio_esercizio()
-    date_bk = leggi_df("SELECT DISTINCT data_registrazione FROM movimenti_prima_nota WHERE data_registrazione IS NOT NULL")
-    periodi_bk = {esercizio_corrente()[2]: esercizio_corrente()[:2]}
-    for d in pd.to_datetime(date_bk["data_registrazione"], errors="coerce").dropna():
-        ini_b, fin_b, etich_b = esercizio.periodo_esercizio(d.date(), mese_ini_bk)
-        periodi_bk.setdefault(etich_b, (ini_b, fin_b))
-    es_bk = st.selectbox("Esercizio da esportare", sorted(periodi_bk, reverse=True), key="bk_esercizio")
-    ini_bk, fin_bk = periodi_bk[es_bk]
-    if st.button("Prepara l'esportazione dell'esercizio", key="bk_esercizio_btn"):
-        try:
-            with st.spinner("Preparazione dei fogli…"):
-                conn_bk = get_ro_conn()
-                try:
-                    st.session_state["bk_esercizio_file"] = (es_bk, backup.esportazione_esercizio(conn_bk, ini_bk, fin_bk, es_bk))
-                finally:
-                    conn_bk.close()
-        except Exception as ex_bk:
-            st.error(f"Errore nella preparazione dell'esportazione: {ex_bk}")
-    if st.session_state.get("bk_esercizio_file", (None,))[0] == es_bk:
-        file_es, conteggi_es = st.session_state["bk_esercizio_file"][1]
-        st.download_button(f"📥 Scarica l'esercizio {es_bk} (.xlsx)", file_es,
-                           file_name=f"esercizio_{es_bk.replace('/', '-')}_{oggi_txt}.xlsx", mime=MIME_XLSX)
-        st.dataframe(pd.DataFrame(conteggi_es), hide_index=True)
-
-    if utente_corrente()["ruolo"] != "ADMIN":
-        return
-    st.markdown("---")
-    st.markdown("#### ♻️ Ripristino da una copia completa")
-    st.warning("Il ripristino **sostituisce tutti i dati** dell'app con quelli della copia (il modello Word delle distinte resta com'è). "
-               "Usalo solo per recuperare dati persi o rovinati. Prima di procedere l'app prepara una copia dei dati attuali da scaricare.")
-    file_rip = st.file_uploader("Copia completa da ripristinare (file .xlsx scaricato da questa pagina)", type=["xlsx"], key="rip_file")
-    if file_rip is not None:
-        try:
-            versione_rip, tabelle_rip = backup.leggi_copia(file_rip.getvalue())
-        except ValueError as ex_rip:
-            st.error(str(ex_rip))
-            versione_rip, tabelle_rip = None, {}
-        if versione_rip is not None and versione_rip > VERSIONE_SCHEMA_DB:
-            st.error(f"La copia viene da una versione più nuova dell'app (schema {versione_rip}, questa è {VERSIONE_SCHEMA_DB}): aggiorna prima l'app.")
-        elif tabelle_rip:
-            conn_rip = get_ro_conn()
-            try:
-                attuali_rip = {t: conn_rip.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] for t in backup.elenco_tabelle(conn_rip)}
-            finally:
-                conn_rip.close()
-            confronto_rip = pd.DataFrame([{"Tabella": t, "Righe nella copia": len(tabelle_rip[t][1]) if t in tabelle_rip else "—",
-                                            "Righe attuali": n} for t, n in sorted(attuali_rip.items())])
-            st.dataframe(confronto_rip, width="stretch", hide_index=True)
-            if versione_rip < VERSIONE_SCHEMA_DB:
-                st.caption(f"La copia è di una versione precedente (schema {versione_rip}): le colonne aggiunte dopo resteranno vuote.")
-            conferma_rip = st.text_input("Per confermare scrivi RIPRISTINA", key="rip_conferma")
-            if st.button("♻️ Ripristina i dati dalla copia", type="primary", disabled=conferma_rip.strip().upper() != "RIPRISTINA", key="rip_esegui"):
-                conn_rip = get_connection()
-                try:
-                    with st.spinner("Copia dei dati attuali e ripristino…"):
-                        st.session_state["rip_copia_prima"] = backup.backup_completo(conn_rip, VERSIONE_SCHEMA_DB)[0]
-                        script_rip, attese_rip = backup.script_ripristino(conn_rip, tabelle_rip)
-                        try:
-                            conn_rip.executescript(script_rip)
-                        except Exception:
-                            try:
-                                conn_rip.rollback()
-                            except Exception:
-                                pass
-                            raise
-                        # Turso non sempre segnala l'errore di uno script: si controlla che ogni tabella abbia le righe attese
-                        diverse = [t for t, n in attese_rip.items() if conn_rip.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0] != n]
-                    if diverse:
-                        esito_rip = "ripristino da copia NON riuscito (tabelle non coerenti: " + ", ".join(diverse) + ")"
-                        st.error("Il ripristino non è andato a buon fine (tabelle non coerenti: " + ", ".join(diverse) + "). "
-                                 "Se i dati risultano cambiati, ripristina la copia dei dati di prima qui sotto.")
-                    else:
-                        esito_rip = f"ripristino da copia «{file_rip.name}»: {sum(attese_rip.values())} righe"
-                        st.success(f"Ripristino completato: {sum(attese_rip.values())} righe in {len(attese_rip)} tabelle.")
-                except Exception as ex_rip:
-                    esito_rip = f"ripristino da copia non eseguito ({ex_rip})"
-                    st.error(f"Ripristino non eseguito, i dati non sono stati modificati. Dettaglio: {ex_rip}")
-                finally:
-                    conn_rip.close()
-                    sincronizza_letture()
-                    st.cache_data.clear()
-                scrivi_accesso(lambda c: utenti.annota(c, etichetta_utente(utente_corrente()), pagina_corrente(), esito_rip))
-    if st.session_state.get("rip_copia_prima"):
-        st.download_button("📥 Scarica la copia dei dati com'erano prima del ripristino", st.session_state["rip_copia_prima"],
-                           file_name=f"backup_prima_del_ripristino_{oggi_txt}.xlsx", mime=MIME_XLSX, key="rip_copia_btn")
-
-
-def pagina_preventivo():
-    st.subheader("🎯 Preventivo e consuntivo dell'esercizio")
-    st.caption("Indica quanto prevedi di incassare e spendere per ogni voce: l'app lo confronta con quanto registrato in prima nota."
-               if puo_salvare() else "Il preventivo a confronto con quanto registrato in prima nota.")
-    mese_ini_pv = mese_inizio_esercizio()
-    oggi_pv = datetime.date.today()
-    periodi_pv = {}
-    for d in (oggi_pv + datetime.timedelta(days=366), oggi_pv):
-        ini_v, fin_v, etich_v = esercizio.periodo_esercizio(d, mese_ini_pv)
-        periodi_pv[etich_v] = (ini_v, fin_v)
-    date_pv = leggi_df("SELECT DISTINCT data_registrazione FROM movimenti_prima_nota WHERE data_registrazione IS NOT NULL")
-    for d in pd.to_datetime(date_pv["data_registrazione"], errors="coerce").dropna():
-        ini_v, fin_v, etich_v = esercizio.periodo_esercizio(d.date(), mese_ini_pv)
-        periodi_pv.setdefault(etich_v, (ini_v, fin_v))
-    etich_oggi = esercizio.periodo_esercizio(oggi_pv, mese_ini_pv)[2]
-    elenco_pv = sorted(periodi_pv, reverse=True)
-    es_pv = st.selectbox("Esercizio", elenco_pv, index=elenco_pv.index(etich_oggi), key="pv_esercizio")
-    ini_pv, fin_pv = periodi_pv[es_pv]
-    st.caption(f"Dal {ini_pv.strftime('%d/%m/%Y')} al {fin_pv.strftime('%d/%m/%Y')}.")
-
-    df_conti_pv = leggi_df("SELECT codice, nome, tipo FROM piano_dei_conti WHERE livello = 3 AND tipo IN ('RICAVO', 'COSTO') ORDER BY tipo DESC, codice")
-    df_salvato = leggi_df("SELECT codice_conto, importo FROM preventivi WHERE esercizio = ?", [es_pv])
-    salvato = {r.codice_conto: float(r.importo) for r in df_salvato.itertuples()}
-
-    realizzato = preventivo.consuntivo(movimenti_costi_ricavi(ini_pv, fin_pv))
-    chiave = f"pv_{es_pv}_"
-
-    schede_preventivo = ["📊 Confronto", "✏️ Imposta il preventivo"]
-    scheda_preventivo = scheda_attiva(schede_preventivo, "preventivo_scheda") if puo_salvare() else schede_preventivo[0]
-
-    if scheda_preventivo == schede_preventivo[1]:
-        st.write("Puoi partire da una proposta e poi correggere gli importi. Niente viene salvato finché non premi «Salva il preventivo».")
-        b1, b2 = st.columns(2)
-        if b1.button("⚙️ Proponi dai parametri della stagione", key=chiave + "da_param",
-                     help="Quote dovute dai tesserati attivi e costi di tesseramenti, affiliazione e iscrizione ai campionati."):
-            df_tess_pv, _ = dati_quote(ini_pv, fin_pv)
-            proposta = preventivo.proposta_da_parametri(df_tess_pv, parametri_esercizio(es_pv))
-            if not proposta:
-                st.warning(f"Nessun parametro impostato per l'esercizio {es_pv} (Impostazioni → Parametri stagione).")
-            for codice, importo in proposta.items():
-                st.session_state[chiave + codice] = float(importo)
-        ini_prec, fin_prec, etich_prec = esercizio.esercizio_precedente(ini_pv, mese_ini_pv)
-        if b2.button(f"📋 Copia il consuntivo dell'esercizio {etich_prec}", key=chiave + "da_prec"):
-            cons_prec = preventivo.consuntivo(movimenti_costi_ricavi(ini_prec, fin_prec))
-            if not cons_prec:
-                st.warning(f"Nessun movimento registrato nell'esercizio {etich_prec}.")
-            for codice, importo in cons_prec.items():
-                st.session_state[chiave + codice] = max(float(importo), 0.0)
-
-        valori_pv = {}
-        for tipo_pv, titolo_pv in (("RICAVO", "**Entrate previste**"), ("COSTO", "**Uscite previste**")):
-            st.markdown(titolo_pv)
-            conti_tipo = df_conti_pv[df_conti_pv["tipo"] == tipo_pv]
-            colonne_pv = st.columns(2)
-            for i, c in enumerate(conti_tipo.itertuples()):
-                k = chiave + c.codice
-                if k not in st.session_state:
-                    st.session_state[k] = salvato.get(c.codice, 0.0)
-                valori_pv[c.codice] = colonne_pv[i % 2].number_input(f"{c.codice} {c.nome} (€)", min_value=0.0, step=50.0, key=k)
-        tot_e = sum(v for c, v in valori_pv.items() if c in set(df_conti_pv.loc[df_conti_pv["tipo"] == "RICAVO", "codice"]))
-        tot_u = sum(valori_pv.values()) - tot_e
-        st.info(f"Entrate previste {solleciti.euro(tot_e)} – uscite previste {solleciti.euro(tot_u)} = **avanzo previsto {solleciti.euro(tot_e - tot_u)}**")
-        if st.button("💾 Salva il preventivo", key=chiave + "salva", type="primary"):
-            try:
-                with db_write() as w_conn:
-                    w_conn.execute("DELETE FROM preventivi WHERE esercizio = ?", [es_pv])
-                    for codice, importo in valori_pv.items():
-                        if importo:
-                            w_conn.execute("INSERT INTO preventivi (esercizio, codice_conto, importo) VALUES (?, ?, ?)", [es_pv, codice, float(importo)])
-                for k in [k for k in st.session_state if str(k).startswith(chiave)]:
-                    del st.session_state[k]
-                st.session_state["flash"] = f"Preventivo {es_pv} salvato."
-                st.rerun()
-            except Exception as ex_pv:
-                st.error(f"Errore nel salvataggio del preventivo: {ex_pv}")
-
-    if scheda_preventivo == schede_preventivo[0]:
-        df_conf = preventivo.confronto(df_conti_pv, salvato, realizzato)
-        if not salvato:
-            st.info(f"Il preventivo {es_pv} non è ancora impostato"
-                    + (": compilalo nella scheda «✏️ Imposta il preventivo». Intanto qui sotto vedi solo il consuntivo."
-                       if puo_salvare() else ": qui sotto vedi solo il consuntivo."))
-        prev_e, prev_u, cons_e, cons_u = preventivo.totali(df_conf)
-        p1, p2, p3 = st.columns(3)
-        p1.metric("Entrate", solleciti.euro(cons_e), f"previste {solleciti.euro(prev_e)}", delta_color="off")
-        p2.metric("Uscite", solleciti.euro(cons_u), f"previste {solleciti.euro(prev_u)}", delta_color="off")
-        p3.metric("Avanzo / disavanzo", solleciti.euro(cons_e - cons_u), f"previsto {solleciti.euro(prev_e - prev_u)}", delta_color="off")
-        if oggi_pv < ini_pv:
-            st.caption("L'esercizio non è ancora iniziato.")
-        elif oggi_pv <= fin_pv:
-            trascorso = (oggi_pv - ini_pv).days + 1
-            durata = (fin_pv - ini_pv).days + 1
-            st.caption(f"Trascorso il {trascorso / durata * 100:.0f}% dell'esercizio: è normale che il consuntivo sia ancora più basso del preventivo.")
-        st.dataframe(df_conf, width="stretch", hide_index=True)
-        if not df_conf.empty:
-            file_pv = excel_da_fogli([("Preventivo e consuntivo", df_conf)],
-                                     f"Preventivo e consuntivo {NOME_SOCIETA} - esercizio {es_pv}".replace("  ", " "))
-            st.download_button(f"📥 Scarica preventivo e consuntivo {es_pv} (.xlsx)", file_pv,
-                               file_name=f"preventivo_{es_pv.replace('/', '-')}.xlsx",
-                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
 CONTI_PAGAMENTO_SPESE = {"BONIFICO": "10.01.001", "POS / CARTA": "10.01.001", "PAYPAL": "10.01.003", "CONTANTI": "10.01.002"}
@@ -5477,163 +4986,6 @@ def pagina_squadra():
         st.dataframe(disciplina.statistiche(nomi_sq, df_pr, df_dist, df_tabs, df_disc), width="stretch", hide_index=True)
 
 
-def pagina_account():
-    st.subheader("👤 Il mio account")
-    utente = utente_corrente()
-    if not utente.get("id"):
-        st.info("Sei entrato con la **password generale** (accesso d'emergenza dell'amministratore). "
-                "Si cambia dai Secrets dell'app su Streamlit; gli accessi personali si creano dalla pagina «Utenti e registro».")
-        return
-    st.write(f"**{utente['nome']}** — nome utente `{utente['nome_utente']}` — ruolo: {utenti.RUOLI.get(utente['ruolo'], utente['ruolo'])}")
-    if utenti.limita_squadre(utente["ruolo"]):
-        st.write("Squadre: " + (", ".join(utente["squadre"]) or "nessuna (chiedi all'amministratore di assegnartele)"))
-    with st.form("cambio_password", clear_on_submit=True):
-        st.markdown("**🔑 Cambia la password**")
-        attuale = st.text_input("Password attuale", type="password")
-        nuova = st.text_input("Nuova password", type="password", help=f"Almeno {utenti.LUNGHEZZA_MINIMA} caratteri.")
-        ripeti = st.text_input("Ripeti la nuova password", type="password")
-        if st.form_submit_button("Salva la nuova password"):
-            conn_pw = get_ro_conn()
-            try:
-                hash_attuale = conn_pw.execute("SELECT password_hash FROM utenti WHERE id = ?", [utente["id"]]).fetchone()[0]
-            finally:
-                conn_pw.close()
-            problema = (None if utenti.password_corretta(attuale, hash_attuale) else "La password attuale non è corretta.") \
-                or utenti.problema_password(nuova) or (None if nuova == ripeti else "Le due password non coincidono.")
-            if problema:
-                st.error(problema)
-            else:
-                _cambia_password(utente, nuova)
-                st.success("Password cambiata.")
-
-
-def registro_attivita():
-    st.caption("Chi ha salvato, modificato o eliminato cosa, e gli accessi. Le righe non si possono modificare dall'app.")
-    r1, r2, r3 = st.columns(3)
-    dal = r1.date_input("Dal", value=datetime.date.today() - datetime.timedelta(days=30), format="DD/MM/YYYY", key="reg_dal")
-    al = r2.date_input("Al", value=datetime.date.today(), format="DD/MM/YYYY", key="reg_al")
-    conn_reg = get_ro_conn()
-    try:
-        df_reg = pd.read_sql_query("SELECT quando, utente, pagina, azione FROM registro_attivita WHERE quando >= ? AND quando < ? ORDER BY id DESC LIMIT 2000",
-                                   conn_reg, params=[str(dal), str(al + datetime.timedelta(days=1))])
-    finally:
-        conn_reg.close()
-    chi = r3.selectbox("Utente", ["Tutti"] + sorted(df_reg["utente"].unique()), key="reg_chi")
-    if chi != "Tutti":
-        df_reg = df_reg[df_reg["utente"] == chi]
-    df_reg["quando"] = pd.to_datetime(df_reg["quando"], errors="coerce").dt.strftime("%d/%m/%Y %H:%M")
-    st.dataframe(df_reg.rename(columns={"quando": "Quando", "utente": "Utente", "pagina": "Pagina", "azione": "Cosa"}),
-                 width="stretch", hide_index=True)
-    st.caption(f"{len(df_reg)} righe (al massimo le ultime 2000 del periodo).")
-
-
-def pagina_utenti():
-    if not ACCESSI_PERSONALI:
-        st.subheader("📜 Registro attività")
-        st.info("Con la password unica il registro annota cosa è stato fatto e quando, ma non da chi: "
-                "il nome compare quando si attivano gli accessi personali.")
-        registro_attivita()
-        return
-    st.subheader("🔐 Utenti e registro attività")
-    schede_utenti = ["👥 Utenti", "📜 Registro attività"]
-    scheda_utenti = scheda_attiva(schede_utenti, "utenti_scheda")
-    io_stesso = utente_corrente().get("id")
-    squadre_possibili = [c for c in CATEGORIE_LISTA if c != "STAFF"]
-
-    if scheda_utenti == schede_utenti[0]:
-        if "ut_password_nuova" in st.session_state:
-            nome_pw, pw = st.session_state.pop("ut_password_nuova")
-            st.success(f"Password provvisoria di **{nome_pw}** (si vede solo adesso: comunicala a voce o in un messaggio privato). "
-                       "Al primo accesso l'app chiederà di sceglierne una personale.")
-            st.code(pw, language=None)
-        conn_ut = get_ro_conn()  # sempre aggiornata: ultimo accesso e blocchi cambiano a ogni tentativo di accesso
-        try:
-            df_ut = pd.read_sql_query("SELECT id, nome_utente, nome, ruolo, squadre, attivo, ultimo_accesso, bloccato_fino, revisore FROM utenti "
-                                      "ORDER BY attivo DESC, nome", conn_ut)
-        finally:
-            conn_ut.close()
-        df_ut["ruolo"] = [utenti.ruolo_letto(r, v) for r, v in zip(df_ut["ruolo"], df_ut["revisore"])]
-        if df_ut.empty:
-            st.info("Nessun utente ancora: crea il primo qui sotto (per te stesso, come amministratore).")
-        else:
-            vista_ut = pd.DataFrame({
-                "Nome": df_ut["nome"], "Nome utente": df_ut["nome_utente"],
-                "Ruolo": df_ut["ruolo"].map(utenti.RUOLI),
-                "Squadre": [", ".join(nome_squadra(s) for s in utenti.squadre_da_testo(v)) for v in df_ut["squadre"]],
-                "Attivo": df_ut["attivo"].map({1: "Sì", 0: "No"}),
-                "Ultimo accesso": pd.to_datetime(df_ut["ultimo_accesso"], errors="coerce").dt.strftime("%d/%m/%Y %H:%M").fillna("mai"),
-            })
-            st.dataframe(vista_ut, width="stretch", hide_index=True)
-
-        with st.form("nuovo_utente", clear_on_submit=True):
-            st.markdown("**➕ Nuovo utente**")
-            n1, n2 = st.columns(2)
-            nome_nu = n1.text_input("Nome e cognome")
-            utente_nu = n2.text_input("Nome utente per entrare", placeholder="es. mario.rossi",
-                                      help="Solo lettere minuscole, numeri, punto, trattino; da 3 a 30 caratteri.")
-            n3, n4 = st.columns(2)
-            ruolo_nu = n3.selectbox("Ruolo", list(utenti.RUOLI), format_func=utenti.RUOLI.get)
-            squadre_nu = n4.multiselect("Squadre (solo per allenatori e dirigenti di squadra)", squadre_possibili, format_func=nome_squadra)
-            if st.form_submit_button("Crea l'utente", type="primary"):
-                utente_nu = utente_nu.strip().lower()
-                if not nome_nu.strip():
-                    st.error("Scrivi nome e cognome.")
-                elif not utenti.nome_utente_valido(utente_nu):
-                    st.error("Nome utente non valido: solo lettere minuscole, numeri, punto, trattino (da 3 a 30 caratteri).")
-                elif utente_nu in set(df_ut["nome_utente"]):
-                    st.error("Questo nome utente esiste già.")
-                elif ruolo_nu == "ALLENATORE" and not squadre_nu:
-                    st.error("Scegli almeno una squadra per l'allenatore.")
-                else:
-                    pw_nu = utenti.password_provvisoria()
-                    try:
-                        with db_write() as w_conn:
-                            w_conn.execute("INSERT INTO utenti (nome_utente, nome, ruolo, revisore, squadre, password_hash) VALUES (?, ?, ?, ?, ?, ?)",
-                                           [utente_nu, nome_nu.strip(), *utenti.ruolo_da_salvare(ruolo_nu), ",".join(squadre_nu) if ruolo_nu == "ALLENATORE" else None,
-                                            utenti.cifra_password(pw_nu)])
-                        st.session_state["ut_password_nuova"] = (nome_nu.strip(), pw_nu)
-                        st.rerun()
-                    except Exception as ex_nu:
-                        st.error(f"Utente non creato: {ex_nu}")
-
-        if not df_ut.empty:
-            st.markdown("**✏️ Modifica un utente**")
-            elenco_ut = {int(r.id): f"{r.nome} ({r.nome_utente})" + ("" if r.attivo else " — disattivato") for r in df_ut.itertuples()}
-            uid = st.selectbox("Utente", list(elenco_ut), format_func=elenco_ut.get, key="ut_sel")
-            riga = df_ut[df_ut["id"] == uid].iloc[0]
-            with st.form(f"modifica_utente_{uid}"):
-                m1, m2 = st.columns(2)
-                ruolo_mod = m1.selectbox("Ruolo", list(utenti.RUOLI), index=list(utenti.RUOLI).index(riga["ruolo"]), format_func=utenti.RUOLI.get)
-                squadre_mod = m2.multiselect("Squadre (solo per allenatori e dirigenti di squadra)", squadre_possibili, format_func=nome_squadra,
-                                             default=[s for s in utenti.squadre_da_testo(riga["squadre"]) if s in squadre_possibili])
-                attivo_mod = st.checkbox("Attivo (può entrare)", value=bool(riga["attivo"]),
-                                         help="Chi lascia la società va disattivato, non cancellato: il registro attività resta leggibile.")
-                if pd.notna(riga["bloccato_fino"]):
-                    st.caption(f"Accesso bloccato per troppi tentativi fino a {str(riga['bloccato_fino'])[11:16]}: salvando si sblocca.")
-                if st.form_submit_button("💾 Salva le modifiche"):
-                    if uid == io_stesso and (ruolo_mod != "ADMIN" or not attivo_mod):
-                        st.error("Non puoi togliere a te stesso il ruolo di amministratore o disattivarti.")
-                    elif ruolo_mod == "ALLENATORE" and not squadre_mod:
-                        st.error("Scegli almeno una squadra per l'allenatore.")
-                    else:
-                        with db_write() as w_conn:
-                            w_conn.execute("UPDATE utenti SET ruolo = ?, revisore = ?, squadre = ?, attivo = ?, tentativi_falliti = 0, bloccato_fino = NULL WHERE id = ?",
-                                           [*utenti.ruolo_da_salvare(ruolo_mod), ",".join(squadre_mod) if ruolo_mod == "ALLENATORE" else None, int(attivo_mod), uid])
-                        st.session_state["flash"] = f"Utente {riga['nome']} aggiornato."
-                        st.rerun()
-            if st.button("🔑 Genera una nuova password provvisoria", key="ut_reset",
-                         help="Per chi ha dimenticato la password: al prossimo accesso dovrà sceglierne una nuova."):
-                pw_reset = utenti.password_provvisoria()
-                with db_write() as w_conn:
-                    w_conn.execute("UPDATE utenti SET password_hash = ?, cambio_password = 1, tentativi_falliti = 0, bloccato_fino = NULL WHERE id = ?",
-                                   [utenti.cifra_password(pw_reset), uid])
-                st.session_state["ut_password_nuova"] = (riga["nome"], pw_reset)
-                st.rerun()
-
-    if scheda_utenti == schede_utenti[1]:
-        registro_attivita()
-
-
 # ---------------------------------------------------------
 # ACCESSO, BARRA LATERALE E MENU A SEZIONI (le voci dipendono dal ruolo)
 # ---------------------------------------------------------
@@ -5710,6 +5062,9 @@ for sezione, voci in MENU.items():
             pagine_menu[url] = st.Page(funzione, title=titolo, icon=icona, url_path=url, default=url == pagina_iniziale)
             sezioni_menu.setdefault(sezione, []).append(pagine_menu[url])
 pagina = st.navigation(sezioni_menu, expanded=True)
+# Le pagine in modules/pagine trovano qui il menu di questa sessione e il titolo della pagina aperta
+st.session_state["_pagine_menu"] = pagine_menu
+st.session_state["_pagina_corrente"] = getattr(pagina, "title", "")
 
 if "backup" in pagine_menu:
     giorni_bk = giorni_da_ultimo_backup()
