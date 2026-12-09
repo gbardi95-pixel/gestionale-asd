@@ -345,6 +345,9 @@ for sezione, voci in MENU.items():
 logo_associazione = comune.logo_societa()
 if logo_associazione:
     st.logo(logo_associazione, size="large")
+    # Streamlit limita il logo a 2,5 rem di altezza: qui lo portiamo a 6 rem
+    st.html("<style>img[data-testid='stSidebarLogo'] {height: 6rem !important; max-width: 100%; object-fit: contain;}"
+            "[data-testid='stSidebarHeader'] {height: auto !important; min-height: 7rem; align-items: flex-start;}</style>")
 pagina = st.navigation(sezioni_menu, expanded=True)
 # Le pagine in modules/pagine trovano qui il menu di questa sessione e il titolo della pagina aperta
 st.session_state["_pagine_menu"] = pagine_menu
