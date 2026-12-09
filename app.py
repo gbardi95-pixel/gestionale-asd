@@ -342,6 +342,9 @@ for sezione, voci in MENU.items():
         if utenti.pagina_permessa(UTENTE["ruolo"], url):
             pagine_menu[url] = st.Page(funzione, title=titolo, icon=icona, url_path=url, default=url == pagina_iniziale)
             sezioni_menu.setdefault(sezione, []).append(pagine_menu[url])
+logo_associazione = comune.logo_societa()
+if logo_associazione:
+    st.logo(logo_associazione, size="large")
 pagina = st.navigation(sezioni_menu, expanded=True)
 # Le pagine in modules/pagine trovano qui il menu di questa sessione e il titolo della pagina aperta
 st.session_state["_pagine_menu"] = pagine_menu

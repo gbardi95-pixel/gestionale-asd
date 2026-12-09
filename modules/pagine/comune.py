@@ -303,6 +303,29 @@ def salva_impostazioni(w_conn, valori):
         w_conn.execute("INSERT INTO impostazioni (chiave, valore) VALUES (?, ?) ON CONFLICT(chiave) DO UPDATE SET valore = excluded.valore",
                        [chiave, str(valore)])
 
+def riduci_logo(dati, lato=400):
+    """Logo ridotto a poche centinaia di pixel (PNG leggero): nel database ne basta una copia piccola.
+    Se l'immagine non si può ridurre, la tiene com'è solo se pesa meno di 300 KB; altrimenti solleva ValueError."""
+    try:
+        from PIL import Image
+        immagine = Image.open(io.BytesIO(dati))
+        immagine.thumbnail((lato, lato))
+        uscita = io.BytesIO()
+        immagine.save(uscita, format="PNG", optimize=True)
+        return uscita.getvalue()
+    except Exception:
+        if len(dati) > 300_000:
+            raise ValueError("Immagine troppo pesante o non leggibile: usa un PNG o JPG più piccolo.")
+        return dati
+
+def logo_societa():
+    """Logo dell'associazione caricato in Parametri (salvato nelle impostazioni come testo), come byte; None se non c'è."""
+    testo = leggi_impostazione("societa_logo", "")
+    try:
+        return base64.b64decode(testo) if testo else None
+    except Exception:
+        return None
+
 # Ricevute per donazioni: vanno sul conto Erogazioni liberali e non contano come quote versate
 CAUSALE_EROGAZIONE = "Erogazione Liberale"
 SQL_NON_EROGAZIONE = "causale NOT LIKE 'Erogazione Liberale%'"

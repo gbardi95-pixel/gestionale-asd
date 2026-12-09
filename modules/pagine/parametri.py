@@ -1,12 +1,13 @@
 """Pagina «Parametri stagione»."""
 from modules.pagine import comune
 from modules.pagine.comune import tabella
+import base64
 import datetime
 import pandas as pd
 import streamlit as st
 from modules import esercizio, quote, solleciti
 from modules.pagine.comune import (CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, get_conto_id, post_journal, leggi_impostazione,
-    salva_impostazioni, mese_inizio_esercizio, saldi_conti_prima_del, parametri_esercizio, dati_quote, crediti_residui, scheda_attiva)
+    salva_impostazioni, puo_salvare, mese_inizio_esercizio, saldi_conti_prima_del, parametri_esercizio, dati_quote, crediti_residui, scheda_attiva)
 
 # ---------------------------------------------------------
 # 3. RICEVUTE ISTITUZIONALI (ART. 4 DPR 633/72)
@@ -25,6 +26,30 @@ def pagina_parametri():
     es_par = st.selectbox("Esercizio / stagione", elenco_par, index=elenco_par.index(etich_cor))
     ini_par, fin_par = periodi_par[es_par]
     df_par = parametri_esercizio(es_par)
+
+    if puo_salvare():
+        with st.expander("🖼️ Logo dell'associazione (in cima al menu)"):
+            logo_attuale = comune.logo_societa()
+            if logo_attuale:
+                st.image(logo_attuale, width=100)
+            file_logo = st.file_uploader("Immagine del logo (PNG o JPG)", type=["png", "jpg", "jpeg"], key="logo_file")
+            st.caption("Viene ridotta in automatico e salvata nel database, non nel codice. Si vede in cima al menu a ogni accesso.")
+            c_logo1, c_logo2, _ = st.columns([1, 1, 2])
+            if c_logo1.button("💾 Salva il logo", disabled=file_logo is None):
+                try:
+                    piccolo = comune.riduci_logo(file_logo.getvalue())
+                except ValueError as errore_logo:
+                    st.error(str(errore_logo))
+                else:
+                    with db_write() as w_conn:
+                        salva_impostazioni(w_conn, {"societa_logo": base64.b64encode(piccolo).decode("ascii")})
+                    st.session_state["flash"] = "Logo salvato."
+                    st.rerun()
+            if logo_attuale and c_logo2.button("Togli il logo"):
+                with db_write() as w_conn:
+                    salva_impostazioni(w_conn, {"societa_logo": ""})
+                st.session_state["flash"] = "Logo tolto."
+                st.rerun()
 
     schede_tariffe = ["💶 Costi e quote", "📋 Situazione quote", "📣 Solleciti", "🏛️ Costo tesseramenti"]
     scheda_tariffe = scheda_attiva(schede_tariffe, "tariffe_scheda")
