@@ -47,7 +47,7 @@ def proventi_commerciali_soglia_398(anno):
 # ---------------------------------------------------------
 def dashboard_allenatore():
     """Dashboard ridotta dell'allenatore: certificati prima della prossima partita, situazione disciplinare, statistiche aggregate della squadra."""
-    st.subheader("📊 La tua squadra")
+    st.subheader(":material/dashboard: La tua squadra")
     proprie = [c for c in CATEGORIE_LISTA if c in utente_corrente()["squadre"] and c != "STAFF"]
     if not proprie:
         st.info("Non hai ancora squadre assegnate: chiedi all'amministratore di indicarle nella pagina «Utenti e registro».")
@@ -134,7 +134,7 @@ def pagina_dashboard():
     if utenti.limita_squadre(utente_corrente()["ruolo"]):
         dashboard_allenatore()
         return
-    st.subheader("📊 Dashboard e scadenze")
+    st.subheader(":material/dashboard: Dashboard e scadenze")
     con_persone = utenti.vede_persone(utente_corrente()["ruolo"])
 
     today = datetime.date.today().strftime("%Y-%m-%d")
@@ -236,10 +236,10 @@ def pagina_dashboard():
     da_incassare_dash = quote.situazione_quote(df_tess_dash, parametri_esercizio(etich_dash), df_vers_dash)["Da versare (€)"].clip(lower=0).sum()
     cifre = []
     if con_persone:
-        cifre.append(("Anagrafiche Attive", int(num_tesserati), f"{int(num_giocatori)} giocano"))
-    cifre.append((f"Quote Incassate ({current_year})", solleciti.euro(tot_quote),
+        cifre.append(("Anagrafiche attive", int(num_tesserati), f"{int(num_giocatori)} giocano"))
+    cifre.append((f"Quote incassate ({current_year})", solleciti.euro(tot_quote),
                   f"{solleciti.euro(da_incassare_dash)} da incassare (stagione {etich_dash})" if da_incassare_dash else None))
-    cifre.append((f"Ricavi Sponsor 398 ({current_year})", solleciti.euro(tot_sponsor), None))
+    cifre.append((f"Ricavi sponsor 398 ({current_year})", solleciti.euro(tot_sponsor), None))
     cifre.append(("IVA 398 ancora da versare", solleciti.euro(iva_50_versare),
                   f"su {solleciti.euro(debito_iva)} di IVA delle fatture non ancora chiusa con F24" if debito_iva > 0 else None))
     for riga_k in range(0, len(cifre), 2):  # due riquadri per riga: i valori restano leggibili anche su schermi stretti

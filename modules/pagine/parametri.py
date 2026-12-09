@@ -13,7 +13,7 @@ from modules.pagine.comune import (CATEGORIE_LISTA, nome_squadra, db_write, legg
 # 3. RICEVUTE ISTITUZIONALI (ART. 4 DPR 633/72)
 # ---------------------------------------------------------
 def pagina_parametri():
-    st.subheader("⚙️ Parametri della Stagione: costi dei tesseramenti e quote")
+    st.subheader(":material/settings: Parametri della stagione: costi dei tesseramenti e quote")
 
     mese_ini_par = mese_inizio_esercizio()
     oggi_par = datetime.date.today()

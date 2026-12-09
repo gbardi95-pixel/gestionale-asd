@@ -9,7 +9,7 @@ from modules.pagine.comune import (db_write, leggi_df, excel_da_fogli, mese_iniz
     dati_quote, puo_salvare, scheda_attiva)
 
 def pagina_preventivo():
-    st.subheader("🎯 Preventivo e consuntivo dell'esercizio")
+    st.subheader(":material/flag: Preventivo e consuntivo dell'esercizio")
     st.caption("Indica quanto prevedi di incassare e spendere per ogni voce: l'app lo confronta con quanto registrato in prima nota."
                if puo_salvare() else "Il preventivo a confronto con quanto registrato in prima nota.")
     mese_ini_pv = mese_inizio_esercizio()

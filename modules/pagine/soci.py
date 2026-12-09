@@ -134,7 +134,7 @@ def scheda_storico_incarichi():
 
 
 def pagina_soci():
-    st.subheader("🏃 Gestione Anagrafiche: Soci, Dirigenza e Atleti")
+    st.subheader(":material/groups: Anagrafiche: soci, dirigenza e atleti")
 
     schede_soci = ["📋 Elenco Anagrafiche & Filtri", "➕ Inserimento & Importazione", "✏️ Modifica / Elimina Scheda", "📒 Libro soci", "🏛️ Storico incarichi"]
     scheda = scheda_attiva(schede_soci, "soci_scheda")

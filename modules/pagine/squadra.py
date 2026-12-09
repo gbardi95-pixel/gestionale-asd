@@ -414,7 +414,7 @@ def togli_dalla_convocazione(ev, nomi, non_idonei):
 
 
 def pagina_squadra():
-    st.subheader("📣 Convocazioni e presenze")
+    st.subheader(":material/campaign: Convocazioni e presenze")
     categorie_sq = [c for c in CATEGORIE_LISTA if c != "STAFF"]
     df_gioc = leggi_df(
         """

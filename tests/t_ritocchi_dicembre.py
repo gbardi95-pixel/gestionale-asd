@@ -163,7 +163,7 @@ assert not [t for t in at.text_area if t.label.startswith("Testo del messaggio")
 assert "certificat" not in visto.lower() and "convocazione" not in visto, visto
 assert not [e for e in list(at.error) + list(at.warning) if "certificat" in e.value]
 etichette = [m.label for m in at.metric]
-assert "Anagrafiche Attive" not in etichette and any(e.startswith("IVA 398") for e in etichette), etichette
+assert "Anagrafiche attive" not in etichette and any(e.startswith("IVA 398") for e in etichette), etichette
 assert "Scadenze fiscali" in visto
 from modules import utenti
 assert not utenti.puo_scrivere("REVISORE") and not utenti.pagina_permessa("REVISORE", "soci") and utenti.pagina_permessa("REVISORE", "prima-nota")

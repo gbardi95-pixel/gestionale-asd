@@ -291,7 +291,7 @@ def apertura_in_lettura(es_sel, apertura_es):
 
 
 def pagina_prima_nota():
-    st.subheader("📖 Prima nota e rendiconto")
+    st.subheader(":material/menu_book: Prima nota e rendiconto")
 
     # Tre sezioni invece di cinque schede in fila: il lavoro di tutti i giorni, i controlli del mese e quelli di fine anno.
     # Si costruisce solo la sezione scelta, così la pagina si apre più in fretta.

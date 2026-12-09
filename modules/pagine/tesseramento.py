@@ -14,7 +14,7 @@ TIPI_TESSERAMENTO = {"Atleta": ("A", True, False), "Dirigente": ("D", False, Fal
                      "Socio di un'altra società (qui solo scheda attività)": (None, True, True)}
 
 def pagina_tesseramento():
-    st.subheader("📝 Nuovo tesseramento")
+    st.subheader(":material/edit_note: Nuovo tesseramento")
     esito = st.session_state.get("esito_tesseramento")
     if esito:
         st.success(esito["messaggio"])

@@ -4,7 +4,7 @@ from modules import utenti
 from modules.pagine.comune import (utente_corrente, _cambia_password, get_ro_conn)
 
 def pagina_account():
-    st.subheader("👤 Il mio account")
+    st.subheader(":material/person: Il mio account")
     utente = utente_corrente()
     if not utente.get("id"):
         st.info("Sei entrato con la **password generale** (accesso d'emergenza dell'amministratore). "

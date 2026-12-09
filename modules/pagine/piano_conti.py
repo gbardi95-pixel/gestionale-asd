@@ -7,7 +7,7 @@ from modules.pagine.comune import (tabella, db_write, leggi_df)
 # 8. PIANO DEI CONTI ASD
 # ---------------------------------------------------------
 def pagina_piano_conti():
-    st.subheader("🌳 Struttura del Piano dei Conti ASD (Legge 398/91)")
+    st.subheader(":material/account_tree: Struttura del piano dei conti (Legge 398/91)")
 
     if st.button("🔄 Ripopola / Aggiorna Piano dei Conti Predefinito"):
         try:

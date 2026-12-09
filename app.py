@@ -309,30 +309,30 @@ if not utenti.puo_scrivere(UTENTE["ruolo"]):
     st.info("👁️ Profilo di sola consultazione: puoi vedere i dati ma non salvare modifiche.")
 
 MENU = {
-    "🏠 Generale": [
-        (pagina_dashboard, "Dashboard e scadenze", "📊", "dashboard"),
-    ] + ([(pagina_account, "Il mio account", "👤", "account")] if ACCESSI_PERSONALI else []),
-    "🤝 Associazione": [
-        (pagina_tesseramento, "Nuovo tesseramento", "📝", "tesseramento"),
-        (pagina_soci, "Soci, atleti e dirigenti", "🏃", "soci"),
+    ":material/home: Generale": [
+        (pagina_dashboard, "Dashboard e scadenze", ":material/dashboard:", "dashboard"),
+    ] + ([(pagina_account, "Il mio account", ":material/person:", "account")] if ACCESSI_PERSONALI else []),
+    ":material/handshake: Associazione": [
+        (pagina_tesseramento, "Nuovo tesseramento", ":material/edit_note:", "tesseramento"),
+        (pagina_soci, "Soci, atleti e dirigenti", ":material/groups:", "soci"),
     ],
-    "⚽ Attività sportiva": [
-        (pagina_squadra, "Convocazioni e presenze", "📣", "convocazioni"),
-        (pagina_distinte, "Distinte di gara", "📋", "distinte"),
-        (pagina_lavoro_sportivo, "Collaboratori e rimborsi", "🧢", "collaboratori"),
+    ":material/sports_soccer: Attività sportiva": [
+        (pagina_squadra, "Convocazioni e presenze", ":material/campaign:", "convocazioni"),
+        (pagina_distinte, "Distinte di gara", ":material/assignment:", "distinte"),
+        (pagina_lavoro_sportivo, "Collaboratori e rimborsi", ":material/sports:", "collaboratori"),
     ],
-    "💶 Tesoreria": [
-        (pagina_ricevute, "Ricevute e quote", "📜", "ricevute"),
-        (pagina_sponsor, "Sponsor e pubblicità", "🏢", "sponsor"),
-        (pagina_spese, "Spese e fornitori", "🧾", "spese"),
-        (pagina_prima_nota, "Prima nota e rendiconto", "📖", "prima-nota"),
-        (pagina_preventivo, "Preventivo e consuntivo", "🎯", "preventivo"),
+    ":material/euro: Tesoreria": [
+        (pagina_ricevute, "Ricevute e quote", ":material/receipt_long:", "ricevute"),
+        (pagina_sponsor, "Sponsor e pubblicità", ":material/business:", "sponsor"),
+        (pagina_spese, "Spese e fornitori", ":material/receipt:", "spese"),
+        (pagina_prima_nota, "Prima nota e rendiconto", ":material/menu_book:", "prima-nota"),
+        (pagina_preventivo, "Preventivo e consuntivo", ":material/flag:", "preventivo"),
     ],
-    "⚙️ Impostazioni": [
-        (pagina_parametri, "Parametri stagione", "⚙️", "parametri"),
-        (pagina_piano_conti, "Piano dei conti", "🌳", "piano-dei-conti"),
-        (pagina_backup, "Backup ed esportazioni", "💾", "backup"),
-        (pagina_utenti, "Utenti e registro" if ACCESSI_PERSONALI else "Registro attività", "🔐" if ACCESSI_PERSONALI else "📜", "utenti"),
+    ":material/settings: Impostazioni": [
+        (pagina_parametri, "Parametri stagione", ":material/settings:", "parametri"),
+        (pagina_piano_conti, "Piano dei conti", ":material/account_tree:", "piano-dei-conti"),
+        (pagina_backup, "Backup ed esportazioni", ":material/save:", "backup"),
+        (pagina_utenti, "Utenti e registro" if ACCESSI_PERSONALI else "Registro attività", ":material/lock:" if ACCESSI_PERSONALI else ":material/history:", "utenti"),
     ],
 }
 pagina_iniziale = utenti.PAGINA_INIZIALE.get(UTENTE["ruolo"], "dashboard")

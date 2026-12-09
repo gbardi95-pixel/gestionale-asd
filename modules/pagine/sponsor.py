@@ -8,7 +8,7 @@ from modules.pagine.comune import (tabella, db_write, get_ro_conn, leggi_df, get
 # 4. SPONSOR & PUBBLICITÀ (REGIME LEGGE 398/91)
 # ---------------------------------------------------------
 def pagina_sponsor():
-    st.subheader("🏢 Gestione Fatture Sponsorizzazioni e Prospetto 398/91")
+    st.subheader(":material/business: Fatture di sponsorizzazione e prospetto 398/91")
 
     with st.expander("➕ Aggiungi Nuova Azienda Sponsor"):
         with st.form("nuovo_sponsor", clear_on_submit=True):

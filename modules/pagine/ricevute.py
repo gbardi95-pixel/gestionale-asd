@@ -42,7 +42,7 @@ def elimina_ricevuta(w_conn, rid):
     w_conn.execute("DELETE FROM ricevute_istituzionali WHERE id = ?", [int(rid)])
 
 def pagina_ricevute():
-    st.subheader("📜 Emissione Ricevute Istituzionali / Quote Associative")
+    st.subheader(":material/receipt_long: Emissione di ricevute istituzionali e quote associative")
 
     societa_ric = dati_societa()
     mancanti_soc = [CAMPI_SOCIETA["societa_" + k] for k in ("sede", "cf") if not societa_ric.get({"cf": "codice_fiscale"}.get(k, k))]

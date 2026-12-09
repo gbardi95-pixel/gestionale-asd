@@ -14,7 +14,7 @@ from modules.pagine.comune import (db_write, get_ro_conn, leggi_df, excel_da_fog
 CONTI_PAGAMENTO_COMPENSI = {"BONIFICO": "10.01.001", "PAYPAL": "10.01.003", "CONTANTI": "10.01.002"}
 
 def pagina_lavoro_sportivo():
-    st.subheader("⚽ Gestione Staff Tecnico, Compensi Sportivi e Trasferte Campionato")
+    st.subheader(":material/sports_soccer: Staff tecnico, compensi sportivi e trasferte del campionato")
 
     schede_collab = ["👥 Collaboratori", "💶 Compensi", "📊 Riepilogo annuale", "🚗 Rimborsi trasferta"]
     scheda_collab = scheda_attiva(schede_collab, "collab_scheda")

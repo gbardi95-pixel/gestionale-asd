@@ -29,12 +29,12 @@ def registro_attivita():
 
 def pagina_utenti():
     if not comune.ACCESSI_PERSONALI:
-        st.subheader("📜 Registro attività")
+        st.subheader(":material/receipt_long: Registro attività")
         st.info("Con la password unica il registro annota cosa è stato fatto e quando, ma non da chi: "
                 "il nome compare quando si attivano gli accessi personali.")
         registro_attivita()
         return
-    st.subheader("🔐 Utenti e registro attività")
+    st.subheader(":material/lock: Utenti e registro attività")
     schede_utenti = ["👥 Utenti", "📜 Registro attività"]
     scheda_utenti = scheda_attiva(schede_utenti, "utenti_scheda")
     io_stesso = utente_corrente().get("id")

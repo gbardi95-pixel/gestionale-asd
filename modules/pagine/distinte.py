@@ -44,7 +44,7 @@ def pulsante_pdf_distinta(distinta_id, chiave):
                            mime="application/pdf", key=chiave + "_dl")
 
 def pagina_distinte():
-    st.subheader("📋 Distinte di Gara")
+    st.subheader(":material/assignment: Distinte di gara")
 
     RUOLI_DISTINTA = ["Allenatore", "Allenatore in seconda", "Dirigente accompagnatore", "Presidente", "Vice presidente",
                       "Dirigente", "Massaggiatore", "Medico", "Preparatore atletico"]

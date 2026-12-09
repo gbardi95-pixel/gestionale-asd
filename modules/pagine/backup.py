@@ -20,7 +20,7 @@ def registra_backup():
         pass  # il download non deve fallire se la data non si salva
 
 def pagina_backup():
-    st.subheader("💾 Backup ed esportazioni in Excel")
+    st.subheader(":material/save: Backup ed esportazioni in Excel")
     with st.expander("⏱️ Diagnostica velocità del database"):
         st.caption("Misura quanto impiega una lettura ad andare e tornare dal database. Sotto i 30 ms l'app è rapida; "
                    "oltre i 100 ms ogni pagina aperta per la prima volta richiede circa un secondo.")

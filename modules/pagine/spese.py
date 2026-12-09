@@ -7,7 +7,7 @@ from modules.pagine.comune import (tabella, db_write, leggi_df, get_conto_id, ri
     _righe_segno, registra_spesa, registra_pagamento_spesa, importa_fatture_elettroniche)
 
 def pagina_spese():
-    st.subheader("🧾 Spese e fornitori")
+    st.subheader(":material/receipt: Spese e fornitori")
     st.caption("Registra ogni spesa (affitto campi, materiale, visite mediche, utenze…): l'app la scrive in prima nota da sola. "
                "Se non è ancora pagata resta come debito verso il fornitore finché non registri il pagamento.")
     CONTI_PAGAMENTO = CONTI_PAGAMENTO_SPESE

@@ -57,7 +57,7 @@ bottone(at, "Salva la password").click().run(); print("  corta:", [e.value for e
 campo(at.text_input, "Nuova password").set_value("MisterNuova1"); campo(at.text_input, "Ripeti").set_value("MisterNuova1")
 bottone(at, "Salva la password").click().run(); assert not at.exception, at.exception
 print("  pagina iniziale allenatore:", [s.value for s in at.subheader][:1])
-assert [s.value for s in at.subheader][:1] == ["📊 La tua squadra"]
+assert [s.value for s in at.subheader][:1] == [":material/dashboard: La tua squadra"]
 print("  barra:", [m.value for m in at.sidebar.markdown][:1])
 
 # 3. blocco dopo 5 tentativi

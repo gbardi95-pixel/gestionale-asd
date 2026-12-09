@@ -94,7 +94,7 @@ at = nuovo(f, "pagina_dashboard")
 testi = " ".join(m.value for m in at.markdown)
 assert "1 spesa da pagare, € 1.234,50" in testi, testi
 metriche = {m.label: m.value for m in at.metric}
-assert metriche[f"Quote Incassate ({oggi.year})"] == "€ 1.500,00" and metriche["IVA 398 ancora da versare"] == "€ 0,00", metriche
+assert metriche[f"Quote incassate ({oggi.year})"] == "€ 1.500,00" and metriche["IVA 398 ancora da versare"] == "€ 0,00", metriche
 elenco = [x.value for x in at.dataframe if "Tesserato" in x.value.columns][0].set_index("Tesserato")
 assert elenco.loc["Dino Delta", "Categoria"] == "Prima squadra" and elenco.loc["Dino Delta", "Scadenza"] == "—", elenco
 assert elenco.loc["Carlo Gamma", "Scadenza"] == (oggi - datetime.timedelta(days=3)).strftime("%d/%m/%Y")
