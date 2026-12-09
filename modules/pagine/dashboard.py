@@ -234,16 +234,18 @@ def pagina_dashboard():
     ini_dash, fin_dash, etich_dash = esercizio_corrente()
     df_tess_dash, df_vers_dash = dati_quote(ini_dash, fin_dash)
     da_incassare_dash = quote.situazione_quote(df_tess_dash, parametri_esercizio(etich_dash), df_vers_dash)["Da versare (€)"].clip(lower=0).sum()
-    with st.container(horizontal=True):
-        if con_persone:
-            st.metric("Anagrafiche Attive", int(num_tesserati), f"{int(num_giocatori)} giocano", delta_color="off", border=True)
-        st.metric(f"Quote Incassate ({current_year})", solleciti.euro(tot_quote),
-                  f"{solleciti.euro(da_incassare_dash)} da incassare (stagione {etich_dash})" if da_incassare_dash else None,
-                  delta_color="off", border=True)
-        st.metric(f"Ricavi Sponsor 398 ({current_year})", solleciti.euro(tot_sponsor), border=True)
-        st.metric("IVA 398 ancora da versare", solleciti.euro(iva_50_versare),
-                  f"su {solleciti.euro(debito_iva)} di IVA delle fatture non ancora chiusa con F24" if debito_iva > 0 else None,
-                  delta_color="off", border=True)
+    cifre = []
+    if con_persone:
+        cifre.append(("Anagrafiche Attive", int(num_tesserati), f"{int(num_giocatori)} giocano"))
+    cifre.append((f"Quote Incassate ({current_year})", solleciti.euro(tot_quote),
+                  f"{solleciti.euro(da_incassare_dash)} da incassare (stagione {etich_dash})" if da_incassare_dash else None))
+    cifre.append((f"Ricavi Sponsor 398 ({current_year})", solleciti.euro(tot_sponsor), None))
+    cifre.append(("IVA 398 ancora da versare", solleciti.euro(iva_50_versare),
+                  f"su {solleciti.euro(debito_iva)} di IVA delle fatture non ancora chiusa con F24" if debito_iva > 0 else None))
+    for riga_k in range(0, len(cifre), 2):  # due riquadri per riga: i valori restano leggibili anche su schermi stretti
+        for colonna_k, (etichetta_k, valore_k, nota_k) in zip(st.columns(2), cifre[riga_k:riga_k + 2]):
+            with colonna_k:
+                st.metric(etichetta_k, valore_k, nota_k, delta_color="off", border=True)
 
     # Soglia del regime 398/91: proventi commerciali dell'anno al netto dell'IVA, fatture non ancora incassate comprese
     incassati_398 = proventi_commerciali_soglia_398(oggi_sc.year)
