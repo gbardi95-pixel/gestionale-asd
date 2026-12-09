@@ -351,7 +351,8 @@ if logo_associazione:
 # Colore di accento (rosso del logo) per le icone dei titoli e del menu; testi e pulsanti restano invariati
 st.html("<style>"
         "[data-testid='stHeading'] [data-testid='stIconMaterial'],"
-        "[data-testid='stSidebarNav'] [data-testid='stIconMaterial'] {color: #A6192E;}"
+        "[data-testid='stSidebarNav'] [data-testid='stIconMaterial'],"
+        "[data-testid='stNavSectionHeader'], [data-testid='stNavSectionHeader'] p {color: #A6192E !important;}"
         "</style>")
 pagina = st.navigation(sezioni_menu, expanded=True)
 # Le pagine in modules/pagine trovano qui il menu di questa sessione e il titolo della pagina aperta
