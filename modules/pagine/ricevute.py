@@ -86,7 +86,7 @@ def pagina_ricevute():
 
         with st.form("nuova_ricevuta", clear_on_submit=True):
             col1, col2, col3 = st.columns(3)
-            data_ric = col1.date_input("Data Emissione")
+            data_ric = col1.date_input("Data Emissione", format="DD/MM/YYYY")
             anno_ric = str(data_ric.year)
 
             next_num = prossimo_numero("ricevute_istituzionali", "numero_ricevuta", "data_emissione", anno_ric)

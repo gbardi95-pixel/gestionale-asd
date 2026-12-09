@@ -38,7 +38,7 @@ def pagina_sponsor():
 
         with st.form("nuova_fattura_sponsor", clear_on_submit=True):
             col1, col2, col3 = st.columns(3)
-            data_fat = col2.date_input("Data Fattura")
+            data_fat = col2.date_input("Data Fattura", format="DD/MM/YYYY")
             anno_fat = str(data_fat.year)
 
             next_fat_num = prossimo_numero("fatture_sponsor_398", "numero_fattura", "data_fattura", anno_fat)

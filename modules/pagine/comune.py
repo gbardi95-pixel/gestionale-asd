@@ -160,6 +160,10 @@ _NOMI_DATA = re.compile(r"^(data|scadenza|dal|al|certificato fino al)\b|^data[ _
 _DATA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}( 00:00:00)?$")
 _DATA_ORA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}")
 
+def _e_testo(serie):
+    """Colonna di testo: vale sia per il tipo «object» sia per il tipo testo delle versioni nuove di pandas."""
+    return serie.dtype == object or pd.api.types.is_string_dtype(serie)
+
 def _date_iso(serie, modello):
     """True se tutti i valori non vuoti della colonna sono testi data nel formato del modello."""
     valori = [str(v) for v in serie if v is not None and not (isinstance(v, float) and pd.isna(v)) and str(v).strip() not in ("", "NaT")]
@@ -182,7 +186,7 @@ def tabella(df, column_config=None, dove=None, **opzioni):
             con_ora = bool(((piene.dt.hour != 0) | (piene.dt.minute != 0)).any())
             colonne[nome] = (st.column_config.DatetimeColumn(format=FORMATO_DATA + " HH:mm") if con_ora
                              else st.column_config.DateColumn(format=FORMATO_DATA))
-        elif serie.dtype == object and _NOMI_DATA.search(testo.strip()):
+        elif _e_testo(serie) and _NOMI_DATA.search(testo.strip()):
             if _date_iso(serie, _DATA_ISO):
                 if vista is df:
                     vista = df.copy()
@@ -203,7 +207,7 @@ def tabella(df, column_config=None, dove=None, **opzioni):
             del colonne[nome]
     # Celle di testo vuote: vuote anche a schermo, non «None»
     for nome in vista.columns:
-        if vista[nome].dtype == object and nome not in colonne and vista[nome].isna().any():
+        if _e_testo(vista[nome]) and nome not in colonne and vista[nome].isna().any():
             if vista is df:
                 vista = df.copy()
             vista[nome] = vista[nome].where(vista[nome].notna(), "")

@@ -272,7 +272,7 @@ def pagina_lavoro_sportivo():
                                           placeholder="Scrivi il nome per cercare o scegli dall'elenco")
 
                 r1, r2, r3 = st.columns(3)
-                data_partita = r1.date_input("Data Partita di Campionato")
+                data_partita = r1.date_input("Data Partita di Campionato", format="DD/MM/YYYY")
                 incontro = r2.text_input("Incontro / Gara", value="Squadra Casa vs Squadra Ospite")
                 luogo = r3.text_input("Luogo Trasferta")
 

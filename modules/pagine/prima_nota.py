@@ -77,7 +77,7 @@ def moduli_prima_nota():
         else:
             with st.form("nuova_prima_nota_manuale", clear_on_submit=True):
                 col1, col2, col3 = st.columns(3)
-                data_reg = col1.date_input("Data Registrazione")
+                data_reg = col1.date_input("Data Registrazione", format="DD/MM/YYYY")
                 num_doc = col2.text_input("N. Documento / Riferimento", value="Scontrino / Bonifico")
                 causale = col3.text_input("Causale Operazione", value="Pagamento affitto campo / Acquisto materiale")
 
