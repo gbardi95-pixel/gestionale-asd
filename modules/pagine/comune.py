@@ -326,6 +326,22 @@ def logo_societa():
     except Exception:
         return None
 
+# Aspetto dei colori (scelta in Parametri > Aspetto): chiave -> (nome mostrato, CSS aggiunto)
+_ICONE_ROSSE = ("[data-testid='stHeading'] [data-testid='stIconMaterial'],"
+                "[data-testid='stSidebarNav'] [data-testid='stIconMaterial']")
+_SEZIONI_ROSSE = "[data-testid='stNavSectionHeader'], [data-testid='stNavSectionHeader'] p"
+ASPETTO_PREDEFINITO = "icone"
+NOMI_ASPETTO = {
+    "grigio": "Tutto grigio",
+    "icone": "Solo icone rosse",
+    "icone_sezioni": "Icone e titoli delle sezioni rossi",
+}
+CSS_ASPETTO = {
+    "grigio": "",
+    "icone": _ICONE_ROSSE + " {color: #A6192E;}",
+    "icone_sezioni": _ICONE_ROSSE + ", " + _SEZIONI_ROSSE + " {color: #A6192E !important;}",
+}
+
 # Ricevute per donazioni: vanno sul conto Erogazioni liberali e non contano come quote versate
 CAUSALE_EROGAZIONE = "Erogazione Liberale"
 SQL_NON_EROGAZIONE = "causale NOT LIKE 'Erogazione Liberale%'"

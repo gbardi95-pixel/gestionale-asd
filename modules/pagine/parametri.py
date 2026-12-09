@@ -51,6 +51,21 @@ def pagina_parametri():
                 st.session_state["flash"] = "Logo tolto."
                 st.rerun()
 
+    if puo_salvare():
+        with st.expander("🎨 Aspetto dei colori"):
+            chiavi_asp = list(comune.NOMI_ASPETTO)
+            attuale_asp = leggi_impostazione("aspetto_colori", comune.ASPETTO_PREDEFINITO)
+            if attuale_asp not in chiavi_asp:
+                attuale_asp = comune.ASPETTO_PREDEFINITO
+            scelta_asp = st.radio("Colore delle icone e dei titoli del menu", chiavi_asp, index=chiavi_asp.index(attuale_asp),
+                                  format_func=comune.NOMI_ASPETTO.get, key="aspetto_scelta")
+            st.caption("Cambia solo i colori, non i dati. Vale per tutti gli utenti.")
+            if st.button("💾 Salva l'aspetto", disabled=scelta_asp == attuale_asp):
+                with db_write() as w_conn:
+                    salva_impostazioni(w_conn, {"aspetto_colori": scelta_asp})
+                st.session_state["flash"] = "Aspetto salvato."
+                st.rerun()
+
     schede_tariffe = ["💶 Costi e quote", "📋 Situazione quote", "📣 Solleciti", "🏛️ Costo tesseramenti"]
     scheda_tariffe = scheda_attiva(schede_tariffe, "tariffe_scheda")
 
