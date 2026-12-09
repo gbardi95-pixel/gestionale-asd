@@ -348,6 +348,11 @@ if logo_associazione:
     # Streamlit limita il logo a 2,5 rem di altezza: qui lo portiamo a 6 rem
     st.html("<style>img[data-testid='stSidebarLogo'] {height: 6rem !important; max-width: 100%; object-fit: contain;}"
             "[data-testid='stSidebarHeader'] {height: auto !important; min-height: 7rem; align-items: flex-start;}</style>")
+# Colore di accento (rosso del logo) per le icone dei titoli e del menu; testi e pulsanti restano invariati
+st.html("<style>"
+        "[data-testid='stHeading'] [data-testid='stIconMaterial'],"
+        "[data-testid='stSidebarNav'] [data-testid='stIconMaterial'] {color: #A6192E;}"
+        "</style>")
 pagina = st.navigation(sezioni_menu, expanded=True)
 # Le pagine in modules/pagine trovano qui il menu di questa sessione e il titolo della pagina aperta
 st.session_state["_pagine_menu"] = pagine_menu
