@@ -18,8 +18,11 @@ at = nuovo(f, "pagina_dashboard")
 print("expander:", [e.label for e in at.expander])
 print("messaggi:", [x.value for x in at.code])
 print("link:", [b.proto.url[:45] for b in at.get("link_button")])
-at.text_area[0].set_value("Ciao {nome}: certificato {situazione}. {societa}")
-bottone(at, "💾 Salva il testo").click().run()
+assert not at.text_area   # il testo si cambia in Modelli messaggi
+at = nuovo(f, "pagina_messaggi")
+at.session_state["messaggi_scheda"] = "🩺 Certificato medico"; at.run()
+at.text_area(key="msg_testo_avviso_certificato").set_value("Ciao {nome}: certificato {situazione}. {societa}")
+at.button(key="msg_testo_avviso_certificato_salva").click().run()
 assert not at.exception, at.exception
 at = nuovo(f, "pagina_dashboard")
 print("nuovo testo:", [x.value for x in at.code][:1])
