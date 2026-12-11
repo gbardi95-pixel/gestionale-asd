@@ -4,7 +4,7 @@
 Tra giugno e luglio si prepara il previsionale della stagione, per capire quanti soldi servono dagli sponsor. Il bilancio di esercizio resta sull'anno solare.
 
 - **Stagione**: per competenza. Il mese di inizio si sceglie nei Parametri (predefinito luglio; es. settembre se si segue l'ente).
-- **Esercizio** (1/1–31/12): per cassa.
+- **Esercizio**: per cassa. Il mese di inizio lo sceglie l'amministratore (c'è già): anno solare o stagione, secondo lo statuto. Dove sotto si legge «31/12» si intende la fine dell'esercizio; se esercizio e stagione coincidono non c'è nulla da dividere.
 - Durante l'anno servono situazioni infrannuali per vedere l'avanzamento, compresi crediti e debiti legati al campionato.
 
 ## Inizio della stagione e competenza
@@ -45,7 +45,7 @@ Si sceglie una data e la vista (stagione o esercizio):
 - Stagione: realizzato = costi e ricavi con quella stagione di competenza, registrati fino alla data. Gli arretrati incassati o pagati non entrano, perché chiudono crediti e debiti.
 - Esercizio: realizzato = prima nota dal 1/1 alla data.
 - Sotto, un riquadro «Crediti e debiti aperti alla data»: quote da incassare (solo alla data di oggi), arretrati, sponsor da incassare, debiti dai saldi della prima nota.
-- **Posizione con l'ente**: dovuto della stagione (tessere e schede per i tesserati × costo, iscrizione, cauzione, affiliazione, ammende, eventuali arretrati inseriti a mano) meno pagato = ancora da versare, voce per voce, da confrontare con l'estratto che manda l'ente.
+- **Posizione con l'ente** (uso interno, attivabile nei Parametri, spenta di base; le voci della stagione precedente si indicano a parte): dovuto della stagione (tessere e schede per i tesserati × costo, iscrizione, cauzione, affiliazione, ammende, eventuali arretrati inseriti a mano) meno pagato = ancora da versare, voce per voce, da confrontare con l'estratto che manda l'ente.
 - Scaricabile in Excel.
 
 ## Fuori da questo lavoro
