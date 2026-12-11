@@ -538,19 +538,26 @@ def dati_quote(etichetta):
 def crediti_residui(etichetta, inizio, fine, tipo):
     """Crediti ancora da incassare a fine esercizio, persona per persona (tipo SOCIO) o sponsor per sponsor (tipo SPONSOR).
 
-    SOCIO: crediti di apertura meno le ricevute che incassano quote pregresse.
+    SOCIO: crediti dell'ultima apertura registrata più gli arretrati delle stagioni chiuse da allora, meno le ricevute che
+    incassano quote pregresse: così un credito resta visibile anche negli anni senza scrittura di apertura.
     SPONSOR: crediti di apertura più fatture dell'esercizio meno incassi dell'esercizio.
     """
     if tipo == "SOCIO":
+        base = leggi_df("SELECT MAX(esercizio) AS es FROM (SELECT esercizio FROM aperture_esercizio UNION SELECT esercizio FROM crediti_apertura) "
+                        "WHERE esercizio <= ?", [etichetta])["es"].iloc[0]
+        dal = str(stagione.periodo_da_etichetta(base, mese_inizio_esercizio())[0]) if isinstance(base, str) else "0000-01-01"
         sql = """
             SELECT a.id AS anagrafica_id, a.denominazione,
-                   COALESCE((SELECT SUM(importo) FROM crediti_apertura c WHERE c.anagrafica_id = a.id AND c.tipo = 'SOCIO' AND c.esercizio = ?), 0) AS iniziale,
-                   0.0 AS addebitato,
+                   COALESCE((SELECT SUM(importo) FROM crediti_apertura c WHERE c.anagrafica_id = a.id AND c.tipo = 'SOCIO' AND c.esercizio = ?), 0)
+                 + COALESCE((SELECT SUM(importo) FROM arretrati_stagione s WHERE s.anagrafica_id = a.id AND s.data_chiusura >= ? AND s.data_chiusura < ?), 0)
+                 - COALESCE((SELECT SUM(importo) FROM ricevute_istituzionali r WHERE r.anagrafica_id = a.id AND r.credito_pregresso = 1
+                             AND r.data_emissione >= ? AND r.data_emissione < ?), 0) AS iniziale,
+                   COALESCE((SELECT SUM(importo) FROM arretrati_stagione s WHERE s.anagrafica_id = a.id AND s.data_chiusura BETWEEN ? AND ?), 0) AS addebitato,
                    COALESCE((SELECT SUM(importo) FROM ricevute_istituzionali r WHERE r.anagrafica_id = a.id AND r.credito_pregresso = 1
                              AND r.data_emissione BETWEEN ? AND ?), 0) AS incassato
             FROM anagrafiche a
             """
-        params = [etichetta, str(inizio), str(fine)]
+        params = [base if isinstance(base, str) else "", dal, str(inizio), dal, str(inizio), str(inizio), str(fine), str(inizio), str(fine)]
     else:
         sql = """
             SELECT a.id AS anagrafica_id, a.denominazione,
@@ -566,6 +573,22 @@ def crediti_residui(etichetta, inizio, fine, tipo):
     df["residuo"] = (df["iniziale"] + df["addebitato"] - df["incassato"]).round(2)
     return df[(df["iniziale"] != 0) | (df["addebitato"] != 0) | (df["incassato"] != 0)].sort_values("denominazione").reset_index(drop=True)
 
+
+def stagione_chiusa(etichetta):
+    """True se per quella stagione sono già stati salvati gli arretrati."""
+    return int(leggi_df("SELECT COUNT(*) AS n FROM arretrati_stagione WHERE stagione = ?", [etichetta])["n"].iloc[0]) > 0
+
+def chiudi_quote_stagione(w_conn, etichetta, righe, data):
+    """Salva chi deve ancora la quota della stagione: righe = [(anagrafica_id, da versare)]. Si può ripetere: gli arretrati
+    della stagione vengono riscritti, conservando la data della prima chiusura. Restituisce quante persone restano."""
+    prima = {int(r[0]): r[1] for r in w_conn.execute(
+        "SELECT anagrafica_id, data_chiusura FROM arretrati_stagione WHERE stagione = ?", [etichetta]).fetchall()}
+    w_conn.execute("DELETE FROM arretrati_stagione WHERE stagione = ?", [etichetta])
+    da_salvare = [(int(a), round(float(i), 2)) for a, i in righe if round(float(i), 2) > 0]
+    for aid, importo in da_salvare:
+        w_conn.execute("INSERT INTO arretrati_stagione (stagione, anagrafica_id, importo, data_chiusura) VALUES (?, ?, ?, ?)",
+                       [etichetta, aid, importo, prima.get(aid, str(data))])
+    return len(da_salvare)
 
 def scegli_qualifica(contenitore, campo, attuale=None, vuoto="—", **opzioni):
     """Menu di una qualifica (carica, ruolo in campo, ruolo nello staff). Restituisce None se non scelta."""

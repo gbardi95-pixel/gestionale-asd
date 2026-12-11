@@ -167,10 +167,10 @@ def pagina_ricevute():
             st.caption("Importi dai Parametri Stagione (o dalla quota personalizzata della persona), meno le ricevute della stagione.")
     df_res_soci = crediti_residui(etich_ec, ini_ec, fin_ec, "SOCIO")
     if not df_res_soci.empty:
-        with st.expander(f"💰 Quote degli esercizi precedenti da incassare (esercizio {etich_ec}): {solleciti.euro(df_res_soci['residuo'].clip(lower=0).sum())}"):
-            st.caption("Crediti inseriti nell'apertura dell'esercizio, meno le ricevute emesse come «incasso di una quota degli esercizi precedenti».")
+        with st.expander(f"💰 Quote precedenti da incassare (esercizio {etich_ec}): {solleciti.euro(df_res_soci['residuo'].clip(lower=0).sum())}"):
+            st.caption("Crediti dell'apertura e arretrati delle stagioni chiuse, meno le ricevute emesse come «incasso di una quota precedente».")
             tabella(df_res_soci.rename(columns={"denominazione": "Socio", "iniziale": "Credito iniziale (€)", "incassato": "Incassato (€)",
-                                                     "residuo": "Da incassare (€)"}).drop(columns=["anagrafica_id", "addebitato"]),
+                                                     "residuo": "Da incassare (€)", "addebitato": "Arretrati chiusi (€)"}).drop(columns=["anagrafica_id"]),
                          width="stretch", hide_index=True)
 
     st.divider()

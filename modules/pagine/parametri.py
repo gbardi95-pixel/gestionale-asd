@@ -8,7 +8,8 @@ import streamlit as st
 from modules import esercizio, quote, solleciti, stagione
 from modules.pagine.comune import (CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, get_conto_id, post_journal, leggi_impostazione,
     salva_impostazioni, puo_salvare, mese_inizio_esercizio, saldi_conti_prima_del, parametri_esercizio, dati_quote, crediti_residui, scheda_attiva,
-    mese_inizio_stagione, stagioni_vicine)
+    mese_inizio_stagione, stagioni_vicine,
+    stagione_chiusa, chiudi_quote_stagione, esercizio_corrente)
 
 # ---------------------------------------------------------
 # 3. RICEVUTE ISTITUZIONALI (ART. 4 DPR 633/72)
@@ -29,7 +30,7 @@ def pagina_parametri():
                 st.session_state["flash"] = f"La stagione ora inizia a {esercizio.MESI[mese_scelto - 1].lower()}: controlla i parametri della stagione."
                 st.rerun()
     prec_par, cor_par, succ_par = stagioni_vicine()
-    es_par = st.selectbox("Stagione", [succ_par, cor_par, prec_par], index=1)
+    es_par = st.selectbox("Stagione", [succ_par, cor_par, prec_par], index=1, key="par_stagione")
     ini_par, fin_par, _ = stagione.periodo_da_etichetta(es_par, mese_ini_par)
     df_par = parametri_esercizio(es_par)
 
@@ -146,6 +147,16 @@ def pagina_parametri():
         solo_da_pagare = st.checkbox("Mostra solo chi deve ancora pagare", value=False)
         vista_sit = df_sit[df_sit["Da versare (€)"] > 0] if solo_da_pagare else df_sit
         tabella(vista_sit.drop(columns=["anagrafica_id"]), width="stretch", hide_index=True)
+        if stagione_chiusa(es_par):
+            st.info(f"Quote della stagione {es_par} chiuse: chi doveva ancora è tra gli arretrati, in Ricevute.")
+        if puo_salvare() and fin_par < datetime.date.today() and not df_sit.empty:
+            st.caption("La stagione è finita: chiudendo le quote, chi deve ancora resta tra gli arretrati finché non paga. "
+                       "Fallo prima di rendere inattivo chi lascia.")
+            if st.button(f"📌 Chiudi le quote della stagione {es_par}", key="par_chiudi_quote"):
+                with db_write() as w_conn:
+                    rimasti = chiudi_quote_stagione(w_conn, es_par, list(zip(df_sit["anagrafica_id"], df_sit["Da versare (€)"])), datetime.date.today())
+                st.session_state["flash"] = f"Quote {es_par} chiuse: {rimasti} persone con arretrati."
+                st.rerun()
         st.caption(f"Tesserati attivi. Versato = ricevute della stagione {es_par} (dal {ini_par.strftime('%d/%m/%Y')} al "
                    f"{fin_par.strftime('%d/%m/%Y')}, salvo diversa competenza), escluse quelle che incassano quote precedenti.")
 
@@ -175,9 +186,13 @@ def pagina_parametri():
                     st.session_state["flash"] = "Ripristinato il testo predefinito dei solleciti."
                     st.rerun()
 
-        df_arr_soll = crediti_residui(es_par, ini_par, fin_par, "SOCIO")
+        ini_es_soll, fin_es_soll, es_soll = esercizio_corrente()
+        df_arr_soll = crediti_residui(es_soll, ini_es_soll, fin_es_soll, "SOCIO")
         df_contatti_soll = leggi_df("SELECT id, telefono, email FROM anagrafiche")
-        df_soll = solleciti.elenco(quote.situazione_quote(df_tess_par, df_par, df_vers_par), df_arr_soll, df_contatti_soll)
+        sit_soll = quote.situazione_quote(df_tess_par, df_par, df_vers_par)
+        if stagione_chiusa(es_par):
+            sit_soll = sit_soll.iloc[0:0]  # la quota di una stagione chiusa è già tra gli arretrati
+        df_soll = solleciti.elenco(sit_soll, df_arr_soll, df_contatti_soll)
         if df_soll.empty:
             st.success("Nessuno deve pagare quote o arretrati. 🎉")
         else:
