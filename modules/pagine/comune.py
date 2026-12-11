@@ -9,7 +9,7 @@ import time
 import pandas as pd
 import streamlit as st
 from contextlib import contextmanager
-from modules import backup, disciplina, esercizio, fattura_xml, incarichi, qualifiche, quote, ricevuta_pdf, solleciti, utenti
+from modules import backup, disciplina, esercizio, fattura_xml, incarichi, qualifiche, quote, ricevuta_pdf, solleciti, stagione, utenti
 from modules.db import ERRORE_ESERCIZIO_CHIUSO, connessione_replica, get_connection
 
 # Versione dello schema e valori letti dai Secrets: li riscrive app.py a ogni apertura di pagina
@@ -467,10 +467,18 @@ def esercizio_corrente():
     """(inizio, fine, etichetta) dell'esercizio in corso oggi."""
     return esercizio.periodo_esercizio(datetime.date.today(), mese_inizio_esercizio())
 
+def mese_inizio_stagione():
+    """Mese in cui inizia la stagione sportiva (7 = luglio), impostabile nei Parametri."""
+    df = leggi_df("SELECT valore FROM impostazioni WHERE chiave = 'mese_inizio_stagione'")
+    try:
+        return int(df["valore"].iloc[0]) if not df.empty else 7
+    except (TypeError, ValueError):
+        return 7
+
 def stagione_sportiva(data=None):
-    """(inizio, fine, etichetta) della stagione sportiva (1/7-30/6) che contiene la data (se manca, oggi). Vale per statistiche e disciplina,
-    anche quando la contabilità segue un esercizio diverso."""
-    return esercizio.periodo_esercizio(data or datetime.date.today(), 7)
+    """(inizio, fine, etichetta) della stagione sportiva che contiene la data (se manca, oggi). Vale per quote, previsionale,
+    statistiche e disciplina, anche quando la contabilità segue un esercizio diverso."""
+    return stagione.periodo(data or datetime.date.today(), mese_inizio_stagione())
 
 def saldi_conti_prima_del(data):
     """Saldo (dare - avere) di ogni conto con i movimenti registrati prima della data indicata."""

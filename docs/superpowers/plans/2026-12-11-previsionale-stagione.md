@@ -85,8 +85,8 @@
 
 ### Task 7: Posizione con l'ente
 **Files:** Modify `modules/infrannuale.py`, `preventivo.py`, `parametri.py`; Test `tests/t_posizione_ente.py`.
-**Produces:** impostazione `posizione_ente_attiva` («1»/«0», spenta di base); `infrannuale.posizione_ente(df_costo, ammende: float, pagato: dict, arretrati: float = 0.0) -> DataFrame` colonne `Voce, Dovuto (€), Pagato (€), Da versare (€)`.
-- [ ] Prove: spenta → non compare; dovuto 150 pagato 100 → 50; voci con competenza della stagione precedente elencate a parte.
+**Produces:** impostazione `posizione_ente_attiva` («1»/«0», spenta di base); le voci dell'estratto dell'ente per stagione (voce, importo con segno per gli acconti, stagione precedente sì/no) salvate in `impostazioni` come JSON (`posizione_ente_<stagione>`); `infrannuale.posizione_ente(voci: list[dict], calcolo: float) -> dict` con `residuo` (somma delle voci dell'ente), `stagione`, `precedenti`, `differenza_dal_calcolo`.
+- [ ] Prove: spenta → non compare; voci 850, 20 (precedente), acconto -300 → residuo 570, stagione 550, precedenti 20; il residuo non cambia se cambia il nostro calcolo.
 - [ ] Rosso, codice, verde, commit. **Parte 3 completa.**
 
 ### Task 8: Verifica finale

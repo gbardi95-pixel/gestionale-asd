@@ -187,6 +187,19 @@ def versione_schema_db():
 ERRORE_ESERCIZIO_CHIUSO = "ESERCIZIO_CHIUSO"  # messaggio dei trigger, riconosciuto dall'app per spiegare il blocco
 
 
+def copia_parametri_per_stagione(cursor):
+    """I parametri salvati con l'anno («2026») valgono anche per la stagione che inizia in quell'anno («2026/27»).
+    Si copia senza sovrascrivere; se la stagione parte a gennaio l'etichetta è già quella giusta."""
+    riga = cursor.execute("SELECT valore FROM impostazioni WHERE chiave = 'mese_inizio_stagione'").fetchone()
+    if riga and str(riga[0]) == "1":
+        return
+    cursor.execute(
+        "INSERT INTO parametri_stagione (esercizio, voce, categoria, costo_societa, quota_richiesta) "
+        "SELECT esercizio || '/' || substr(CAST(CAST(esercizio AS INTEGER) + 1 AS TEXT), 3), voce, categoria, costo_societa, quota_richiesta "
+        "FROM parametri_stagione WHERE length(esercizio) = 4 "
+        "ON CONFLICT(esercizio, voce, categoria) DO NOTHING")
+
+
 def init_db(versione_schema=None):
     """Inizializza le tabelle e popola automaticamente il Piano dei Conti se vuoto.
 
@@ -753,6 +766,32 @@ def init_db(versione_schema=None):
             cursor.execute(alter_sql)
         except Exception:
             pass  # colonna già presente
+
+    # Stagione di competenza (vuota = quella della data), arretrati di quota alla chiusura della stagione e previsionale di stagione
+    for tabella in ("ricevute_istituzionali", "movimenti_prima_nota"):
+        try:
+            cursor.execute(f"ALTER TABLE {tabella} ADD COLUMN stagione_competenza TEXT;")
+        except Exception:
+            pass  # colonna già presente
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS arretrati_stagione (
+        stagione TEXT NOT NULL,
+        anagrafica_id INTEGER NOT NULL REFERENCES anagrafiche(id) ON DELETE CASCADE,
+        importo REAL NOT NULL,
+        data_chiusura TEXT NOT NULL,
+        PRIMARY KEY (stagione, anagrafica_id)
+    );
+    """)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS preventivi_stagione (
+        stagione TEXT NOT NULL,
+        codice_conto TEXT NOT NULL,
+        totale REAL NOT NULL DEFAULT 0.00,
+        entro REAL NOT NULL DEFAULT 0.00,
+        PRIMARY KEY (stagione, codice_conto)
+    );
+    """)
+    copia_parametri_per_stagione(cursor)
 
     # Storico degli incarichi nel consiglio direttivo; al primo avvio vi entrano le cariche già presenti
     storico_nuovo = not cursor.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'incarichi'").fetchone()

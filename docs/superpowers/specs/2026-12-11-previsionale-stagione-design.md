@@ -45,7 +45,7 @@ Si sceglie una data e la vista (stagione o esercizio):
 - Stagione: realizzato = costi e ricavi con quella stagione di competenza, registrati fino alla data. Gli arretrati incassati o pagati non entrano, perché chiudono crediti e debiti.
 - Esercizio: realizzato = prima nota dal 1/1 alla data.
 - Sotto, un riquadro «Crediti e debiti aperti alla data»: quote da incassare (solo alla data di oggi), arretrati, sponsor da incassare, debiti dai saldi della prima nota.
-- **Posizione con l'ente** (uso interno, attivabile nei Parametri, spenta di base; le voci della stagione precedente si indicano a parte): dovuto della stagione (tessere e schede per i tesserati × costo, iscrizione, cauzione, affiliazione, ammende, eventuali arretrati inseriti a mano) meno pagato = ancora da versare, voce per voce, da confrontare con l'estratto che manda l'ente.
+- **Posizione con l'ente** (uso interno, attivabile nei Parametri, spenta di base): **fanno fede i conteggi dell'ente**. Si inseriscono le voci del suo estratto (voce, importo, se della stagione precedente) e gli acconti: il residuo è il loro. Il calcolo interno (tessere e schede × costo, iscrizione, cauzione, affiliazione, ammende) è mostrato accanto solo come controllo.
 - Scaricabile in Excel.
 
 ## Fuori da questo lavoro
