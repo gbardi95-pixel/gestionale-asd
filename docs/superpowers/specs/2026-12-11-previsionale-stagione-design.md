@@ -3,11 +3,14 @@
 ## Scopo
 Tra giugno e luglio si prepara il previsionale della stagione, per capire quanti soldi servono dagli sponsor. Il bilancio di esercizio resta sull'anno solare.
 
-- **Stagione** (1/7–30/6): per competenza.
+- **Stagione**: per competenza. Il mese di inizio si sceglie nei Parametri (predefinito luglio; es. settembre se si segue l'ente).
 - **Esercizio** (1/1–31/12): per cassa.
 - Durante l'anno servono situazioni infrannuali per vedere l'avanzamento, compresi crediti e debiti legati al campionato.
 
-La validità delle tessere dell'ente (1/9–31/8) è diversa dalla stagione del gestionale: il previsionale resta su 1/7–30/6, perché si prepara a giugno.
+## Inizio della stagione e competenza
+- Una sola impostazione «mese di inizio della stagione», usata ovunque il gestionale parla di stagione (quote, previsionale, disciplina). Il previsionale si può preparare prima che la stagione cominci.
+- Ogni ricevuta di quota e ogni movimento di costo o ricavo ha una **stagione di competenza**: proposta dalla data, modificabile. Serve per chi paga ad agosto una stagione che inizia a settembre.
+- I dati già registrati nei due mesi prima dell'inizio stagione si mostrano in un elenco, da assegnare con conferma: niente assegnazioni automatiche.
 
 ## Alternative considerate
 - **A. Totale di stagione, diviso tra «entro il 31/12» e «dopo».** Poche caselle, la cassa dell'anno si compone da sola. **Scelta.**
@@ -18,11 +21,11 @@ La validità delle tessere dell'ente (1/9–31/8) è diversa dalla stagione del 
 Oggi le quote seguono l'esercizio: dal 1° gennaio si ripartirebbe da zero a metà campionato.
 
 - Parametri e quote passano alla stagione (etichetta «2026/27»). I parametri salvati con l'anno «2026» diventano «2026/27» con un aggiornamento automatico che non sovrascrive nulla.
-- Versato = ricevute della stagione, escluse erogazioni liberali e incassi di arretrati.
+- Versato = ricevute con quella stagione di competenza, escluse erogazioni liberali e incassi di arretrati.
 - Vale in tutti i punti che calcolano la quota: Parametri, Ricevute, Tesseramento, cruscotto, divisione automatica quota/erogazione, solleciti, proposta del preventivo.
 - La registrazione contabile non cambia: la quota è un ricavo dell'anno in cui si incassa.
 - **Cambio di stagione (1/7):** un pulsante «Chiudi le quote della stagione» salva chi deve ancora e quanto. Quegli arretrati restano visibili finché non sono incassati. La ricevuta di arretrato si segna come oggi con «quota degli esercizi precedenti» (testo aggiornato in «precedenti»), e non conta nella quota nuova.
-- Limiti: un incasso di giugno per la stagione successiva conta nella stagione in corso. La quota è calcolata sui tesserati di oggi: chiudere le quote prima di disattivare chi lascia.
+- Limite: la quota è calcolata sui tesserati di oggi: chiudere le quote prima di disattivare chi lascia.
 
 ## Parte 2 — Previsionale di stagione
 - Nella pagina «Preventivo e consuntivo» si sceglie la vista **Stagione** o **Esercizio**.
@@ -39,16 +42,17 @@ Si sceglie una data e la vista (stagione o esercizio):
 |---|---|---|---|---|
 
 - «Da qui alla fine» = previsto meno realizzato, mai sotto zero.
-- Stagione: realizzato = costi e ricavi in prima nota dal 1/7 alla data. Gli arretrati incassati o pagati non entrano, perché chiudono crediti e debiti. Una spesa pagata prima del 1/7 resta nella stagione precedente.
+- Stagione: realizzato = costi e ricavi con quella stagione di competenza, registrati fino alla data. Gli arretrati incassati o pagati non entrano, perché chiudono crediti e debiti.
 - Esercizio: realizzato = prima nota dal 1/1 alla data.
 - Sotto, un riquadro «Crediti e debiti aperti alla data»: quote da incassare (solo alla data di oggi), arretrati, sponsor da incassare, debiti dai saldi della prima nota.
+- **Posizione con l'ente**: dovuto della stagione (tessere e schede per i tesserati × costo, iscrizione, cauzione, affiliazione, ammende, eventuali arretrati inseriti a mano) meno pagato = ancora da versare, voce per voce, da confrontare con l'estratto che manda l'ente.
 - Scaricabile in Excel.
 
 ## Fuori da questo lavoro
 Previsione mese per mese, calendario delle rate verso l'ente (c'è lo scadenzario), modifiche alla scrittura di apertura, bilancio per competenza a fine anno.
 
 ## Vincoli e prove
-- Nuove tabelle: previsionale di stagione (stagione, conto, totale, entro dicembre) e arretrati di stagione (stagione, persona, importo). Entrano nel backup e nel ripristino.
+- Nuove tabelle: previsionale di stagione (stagione, conto, totale, entro dicembre), stagione di competenza su ricevute e movimenti, e arretrati di stagione (stagione, persona, importo). Entrano nel backup e nel ripristino.
 - Profili in sola lettura: vedono, non salvano.
 - Prove scritte prima del codice, con dati generici.
 - Nessuna scrittura sul database vero senza approvazione e copia in `backup/`. L'aggiornamento dello schema parte alla pubblicazione: prima si fa la copia.
