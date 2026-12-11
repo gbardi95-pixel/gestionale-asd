@@ -581,10 +581,16 @@ def pagina_squadra():
             b1.link_button("💬 Condividi su WhatsApp", "https://wa.me/?text=" + urllib.parse.quote(testo_cv),
                            help="Si apre WhatsApp: scegli il gruppo della squadra.")
             dal_calendario = valore_pulito(riga_ev["numero_gara"]) is not None
-            with b2.popover("🗑️ Elimina questa convocazione"):
-                st.markdown("Si cancella l'elenco dei convocati; la partita resta nel calendario." if dal_calendario
-                            else "Si cancellano la partita, i convocati e l'eventuale tabellino. Non si può recuperare.")
-                conferma = st.button("Sì, elimina la convocazione", key=f"sq_del_{ev_sel}", type="primary")
+            # Partita già giocata e con la distinta: l'elenco dei convocati è storia, un tocco sbagliato non deve cancellarlo
+            conferma = False
+            if str(riga_ev["data"]) < str(datetime.date.today()) and not leggi_df(
+                    "SELECT 1 FROM distinte_gara WHERE evento_id = ?", [ev_sel]).empty:
+                b2.caption("Partita già giocata con la distinta: la convocazione non si può eliminare.")
+            else:
+                with b2.popover("🗑️ Elimina questa convocazione"):
+                    st.markdown("Si cancella l'elenco dei convocati; la partita resta nel calendario." if dal_calendario
+                                else "Si cancellano la partita, i convocati e l'eventuale tabellino. Non si può recuperare.")
+                    conferma = st.button("Sì, elimina la convocazione", key=f"sq_del_{ev_sel}", type="primary")
             if conferma:
                 with db_write() as w_conn:
                     if dal_calendario:  # la partita resta nel calendario: si toglie solo l'elenco dei convocati

@@ -190,4 +190,18 @@ assert not [b for b in at.button if b.label.startswith("🗑️ Elimina questa")
 bottone(at, "Sì, elimina la convocazione").click().run()
 assert not at.exception, at.exception
 assert c.execute("SELECT COUNT(*) FROM eventi_squadra WHERE id = ?", [ev]).fetchone()[0] == 0
+
+# 10. Partita già giocata con la distinta: la convocazione non si elimina; quella di oggi sì
+oggi_iso = datetime.date.today()
+for giorno, si_elimina in ((oggi_iso - datetime.timedelta(days=1), False), (oggi_iso, True)):
+    ev = c.execute("INSERT INTO eventi_squadra (tipo, data, categoria) VALUES ('PARTITA', ?, 'PRIMA_SQUADRA')", [str(giorno)]).lastrowid
+    c.execute("INSERT INTO presenze_evento (evento_id, anagrafica_id, stato) VALUES (?, ?, 'CONVOCATO')", [ev, ids["Ada Alfa"]])
+    c.execute("INSERT INTO distinte_gara (data_gara, evento_id) VALUES (?, ?)", [str(giorno), ev])
+    c.commit()
+    at = nuovo(f, "pagina_squadra")
+    at.session_state["sq_conv_sel_id"] = ev
+    at.run()
+    assert not at.exception, at.exception
+    assert bool([b for b in at.button if b.key == f"sq_del_{ev}"]) == si_elimina, (giorno, si_elimina)
+    assert bool([x for x in at.caption if "non si può eliminare" in x.value]) != si_elimina
 print("TUTTO OK")
