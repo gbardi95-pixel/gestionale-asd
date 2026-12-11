@@ -1,5 +1,5 @@
 """Pagina «Preventivo e consuntivo»."""
-from modules.pagine import comune, previsionale
+from modules.pagine import comune, previsionale, infrannuale
 from modules.pagine.comune import tabella
 import datetime
 import pandas as pd
@@ -41,8 +41,13 @@ def pagina_preventivo():
     realizzato = preventivo.consuntivo(movimenti_costi_ricavi(ini_pv, fin_pv))
     chiave = f"pv_{es_pv}_"
 
-    schede_preventivo = ["📊 Confronto", "✏️ Imposta il preventivo"]
-    scheda_preventivo = scheda_attiva(schede_preventivo, "preventivo_scheda") if puo_salvare() else schede_preventivo[0]
+    schede_preventivo = ["📊 Confronto", "✏️ Imposta il preventivo", "📈 Infrannuale"]
+    visibili_pv = schede_preventivo if puo_salvare() else [schede_preventivo[0], schede_preventivo[2]]
+    scheda_preventivo = scheda_attiva(visibili_pv, "preventivo_scheda")
+    if scheda_preventivo == schede_preventivo[2]:
+        infrannuale.scheda("esercizio", (ini_pv, fin_pv), df_conti_pv, salvato,
+                           lambda data: preventivo.consuntivo(movimenti_costi_ricavi(ini_pv, data)),
+                           stagione_sportiva(min(max(oggi_pv, ini_pv), fin_pv))[2], f"esercizio {es_pv}")
 
     if scheda_preventivo == schede_preventivo[1]:
         st.write("Puoi partire da una proposta e poi correggere gli importi. Niente viene salvato finché non premi «Salva il preventivo».")

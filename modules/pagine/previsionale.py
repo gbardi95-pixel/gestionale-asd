@@ -3,7 +3,7 @@ import datetime
 import pandas as pd
 import streamlit as st
 from modules import preventivo, solleciti, stagione
-from modules.pagine import comune
+from modules.pagine import comune, infrannuale
 from modules.pagine.comune import (tabella, db_write, leggi_df, excel_da_fogli, parametri_esercizio, dati_quote, puo_salvare,
     scheda_attiva, mese_inizio_stagione, mese_inizio_esercizio, stagioni_vicine, movimenti_stagione, previsionale_salvato,
     documenti_da_confermare, documenti_della_stagione, salva_competenza)
@@ -25,9 +25,13 @@ def vista_stagione():
     df_conti = conti_costi_ricavi()
     salvato = previsionale_salvato(sel)
 
-    schede_previsionale = ["📊 Confronto", "✏️ Imposta il previsionale", "🗂️ Competenza"]
-    scheda = scheda_attiva(schede_previsionale, "previsionale_scheda") if puo_salvare() else schede_previsionale[0]
-    if scheda == schede_previsionale[1]:
+    schede_previsionale = ["📊 Confronto", "✏️ Imposta il previsionale", "🗂️ Competenza", "📈 Infrannuale"]
+    visibili = schede_previsionale if puo_salvare() else [schede_previsionale[0], schede_previsionale[3]]
+    scheda = scheda_attiva(visibili, "previsionale_scheda")
+    if scheda == schede_previsionale[3]:
+        infrannuale.scheda("stagione", (inizio, fine), df_conti, {c: t for c, (t, _) in salvato.items()},
+                           lambda data: preventivo.consuntivo(movimenti_stagione(sel, data)), sel, f"stagione {sel}")
+    elif scheda == schede_previsionale[1]:
         imposta(sel, mese, entro, df_conti, salvato)
     elif scheda == schede_previsionale[2]:
         competenza(sel)

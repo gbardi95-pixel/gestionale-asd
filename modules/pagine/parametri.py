@@ -29,6 +29,16 @@ def pagina_parametri():
                     salva_impostazioni(w_conn, {"mese_inizio_stagione": str(mese_scelto)})
                 st.session_state["flash"] = f"La stagione ora inizia a {esercizio.MESI[mese_scelto - 1].lower()}: controlla i parametri della stagione."
                 st.rerun()
+    if puo_salvare():
+        with st.expander("🏛️ Posizione con l'ente (uso interno)"):
+            ente_ora = leggi_impostazione("posizione_ente_attiva", "0") == "1"
+            ente_scelta = st.toggle("Mostra la posizione con l'ente nell'infrannuale", value=ente_ora, key="ente_attiva")
+            st.caption("Per confrontare il dovuto e il pagato con l'estratto che manda l'ente.")
+            if ente_scelta != ente_ora:
+                with db_write() as w_conn:
+                    salva_impostazioni(w_conn, {"posizione_ente_attiva": "1" if ente_scelta else "0"})
+                st.session_state["flash"] = "Posizione con l'ente " + ("attivata." if ente_scelta else "nascosta.")
+                st.rerun()
     prec_par, cor_par, succ_par = stagioni_vicine()
     es_par = st.selectbox("Stagione", [succ_par, cor_par, prec_par], index=1, key="par_stagione")
     ini_par, fin_par, _ = stagione.periodo_da_etichetta(es_par, mese_ini_par)
