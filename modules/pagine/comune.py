@@ -392,17 +392,19 @@ def righe_incasso(w_conn, tipo_causale, importo, pagamento, pregresso):
             (get_conto_id(w_conn, cod_ricavo), "Incasso credito verso socio" if pregresso else "Ricavo Istituzionale", 0.0, float(importo))]
 
 def emetti_ricevuta(w_conn, numero, data, anagrafica_id, tipo_causale, dettaglio, importo, pagamento, pregresso=False,
-                    versante_nome="", versante_cf="", nome_socio=""):
+                    versante_nome="", versante_cf="", nome_socio="", competenza=None):
     """Registra la ricevuta, la scrittura di prima nota e la copia del PDF com'è al momento dell'emissione."""
     causale = f"{tipo_causale} - {dettaglio}".strip(" -")
     rid = w_conn.execute(
         "INSERT INTO ricevute_istituzionali (numero_ricevuta, data_emissione, anagrafica_id, causale, importo, modalita_pagamento, marca_da_bollo, "
-        "credito_pregresso, versante_nome, versante_cf) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "credito_pregresso, versante_nome, versante_cf, stagione_competenza) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         # bollo 0: ASD esenti dall'imposta di bollo, art. 27-bis Tabella B DPR 642/1972 (art. 90 c. 6 L. 289/2002)
         [str(numero).strip(), str(data), int(anagrafica_id), causale, float(importo), str(pagamento), 0.0, int(pregresso),
-         (versante_nome or "").strip() or None, (versante_cf or "").strip().upper() or None]).lastrowid
-    post_journal(w_conn, data, numero, f"Incasso {tipo_causale} - {nome_socio}".strip(" -"), "ISTITUZIONALE",
-                 righe_incasso(w_conn, tipo_causale, importo, pagamento, pregresso))
+         (versante_nome or "").strip() or None, (versante_cf or "").strip().upper() or None, competenza]).lastrowid
+    mov = post_journal(w_conn, data, numero, f"Incasso {tipo_causale} - {nome_socio}".strip(" -"), "ISTITUZIONALE",
+                       righe_incasso(w_conn, tipo_causale, importo, pagamento, pregresso))
+    if competenza:
+        w_conn.execute("UPDATE movimenti_prima_nota SET stagione_competenza = ? WHERE id = ?", [competenza, mov])
     salva_pdf_ricevuta(w_conn, rid)
     return rid
 
@@ -422,17 +424,17 @@ def numero_successivo(numero):
     m = re.fullmatch(r"\s*(\d+)\s*/\s*(\d{4})\s*", str(numero))
     return f"{int(m.group(1)) + 1}/{m.group(2)}" if m else None
 
-def dividi_incasso(aid, data_ric, num_ric, tipo_causale, importo, pregresso, dividi_erog, da_versare=None):
+def dividi_incasso(aid, data_ric, num_ric, tipo_causale, importo, pregresso, dividi_erog, da_versare=None, competenza=None):
     """(quota, erogazione liberale, numero della seconda ricevuta) di un incasso; ValueError se non si può emettere.
 
-    Fino alla quota ancora dovuta nell'esercizio è quota, il resto è erogazione liberale (seconda ricevuta).
-    da_versare: quota ancora dovuta se già nota (persona appena inserita); altrimenti si calcola dalle ricevute dell'esercizio.
+    Fino alla quota ancora dovuta nella stagione è quota, il resto è erogazione liberale (seconda ricevuta).
+    da_versare: quota ancora dovuta se già nota (persona appena inserita); altrimenti si calcola dalle ricevute della stagione.
     """
     quota_ric, erog_ric = round(float(importo), 2), 0.0
     if dividi_erog and tipo_causale != CAUSALE_EROGAZIONE and not pregresso:
         if da_versare is None:
-            ini_q, fin_q, etich_q = esercizio.periodo_esercizio(data_ric, mese_inizio_esercizio())
-            df_t_q, df_v_q = dati_quote(ini_q, fin_q)
+            etich_q = competenza or stagione_sportiva(data_ric)[2]
+            df_t_q, df_v_q = dati_quote(etich_q)
             sit_q = quote.situazione_quote(df_t_q, parametri_esercizio(etich_q), df_v_q)
             riga_q = sit_q[sit_q["anagrafica_id"] == aid]
             da_versare = float(riga_q["Da versare (€)"].iloc[0]) if not riga_q.empty else None
@@ -440,7 +442,7 @@ def dividi_incasso(aid, data_ric, num_ric, tipo_causale, importo, pregresso, div
             quota_ric, erog_ric = quote.dividi_versamento(importo, da_versare)
     num_erog = numero_successivo(num_ric) if erog_ric and quota_ric else None
     if erog_ric and not quota_ric:
-        raise ValueError("Questa persona ha già versato tutta la quota dell'esercizio. Se la somma è un'erogazione liberale scegli "
+        raise ValueError("Questa persona ha già versato tutta la quota della stagione. Se la somma è un'erogazione liberale scegli "
                          "la tipologia «Erogazione Liberale»; se è la quota di un'altra persona emetti la ricevuta a suo nome "
                          "(con «Pagato da»); altrimenti togli la spunta sulla divisione automatica.")
     if erog_ric and not num_erog:
@@ -474,6 +476,11 @@ def mese_inizio_stagione():
         return int(df["valore"].iloc[0]) if not df.empty else 7
     except (TypeError, ValueError):
         return 7
+
+def stagioni_vicine():
+    """Etichette della stagione precedente, in corso e successiva: quelle tra cui si sceglie la competenza."""
+    mese, corrente = mese_inizio_stagione(), stagione_sportiva()[2]
+    return [stagione.precedente(corrente, mese), corrente, stagione.successiva(corrente, mese)]
 
 def stagione_sportiva(data=None):
     """(inizio, fine, etichetta) della stagione sportiva che contiene la data (se manca, oggi). Vale per quote, previsionale,
@@ -509,8 +516,10 @@ def parametri_esercizio(etichetta):
     """Costi e quote impostati per l'esercizio (vuoto se non ancora impostati)."""
     return leggi_df("SELECT voce, categoria, costo_societa, quota_richiesta FROM parametri_stagione WHERE esercizio = ?", [etichetta])
 
-def dati_quote(inizio, fine):
-    """Tesserati attivi con i dati per calcolare la quota, e quanto ha versato ognuno nell'esercizio (escluse le quote pregresse)."""
+def dati_quote(etichetta):
+    """Tesserati attivi con i dati per calcolare la quota, e quanto ha versato ognuno per la stagione `etichetta`
+    (ricevute con quella competenza o, se non indicata, emesse in quei mesi; escluse le quote pregresse e le erogazioni)."""
+    inizio, fine, _ = stagione.periodo_da_etichetta(etichetta, mese_inizio_stagione())
     df_tess = leggi_df(
         """
         SELECT a.id AS anagrafica_id, a.denominazione, t.categoria, t.tipo_tessera, t.gioca, t.numero_scheda_attivita,
@@ -521,8 +530,9 @@ def dati_quote(inizio, fine):
         """)
     df_vers = leggi_df(
         "SELECT anagrafica_id, SUM(importo) AS versato FROM ricevute_istituzionali "
-        "WHERE credito_pregresso = 0 AND data_emissione BETWEEN ? AND ? AND " + SQL_NON_EROGAZIONE + " GROUP BY anagrafica_id",
-        [str(inizio), str(fine)])
+        "WHERE credito_pregresso = 0 AND (stagione_competenza = ? OR (COALESCE(stagione_competenza, '') = '' AND data_emissione BETWEEN ? AND ?)) "
+        "AND " + SQL_NON_EROGAZIONE + " GROUP BY anagrafica_id",
+        [etichetta, str(inizio), str(fine)])
     return df_tess, df_vers
 
 def crediti_residui(etichetta, inizio, fine, tipo):

@@ -2,11 +2,12 @@ import datetime
 from base_test import prepara, nuovo, db, bottone, campo
 f = prepara("t_f24split")
 at = nuovo(f, "pagina_ricevute")
+from modules import stagione
 c = db()
 anno = str(datetime.date.today().year)
 aid = c.execute("INSERT INTO anagrafiche (tipo, denominazione, codice_fiscale) VALUES ('SOCIO_CALCIATORE', 'Rossi Luca', 'RSSLCU12A01H501X')").lastrowid
 c.execute("INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, categoria, tipo_tessera, gioca) VALUES (?, 'T1', 'PRIMA_SQUADRA', 'A', 1)", [aid])
-c.execute("INSERT INTO parametri_stagione (esercizio, voce, categoria, costo_societa, quota_richiesta) VALUES (?, 'ATLETA', '', 9.5, 20)", [anno])
+c.execute("INSERT INTO parametri_stagione (esercizio, voce, categoria, costo_societa, quota_richiesta) VALUES (?, 'ATLETA', '', 9.5, 20)", [stagione.periodo(datetime.date.today(), 7)[2]])
 c.commit()
 
 def emetti(importo, dividi=True, tipo="Quota Associativa Annua"):

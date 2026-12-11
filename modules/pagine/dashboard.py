@@ -232,8 +232,9 @@ def pagina_dashboard():
                         + (f" contro {r_sc['avversario']}" if r_sc["avversario"] else "") + " senza convocazione"))
     # In alto le cifre principali (riquadri che sul telefono vanno a capo), poi la soglia 398, le cose da fare e le scadenze
     ini_dash, fin_dash, etich_dash = esercizio_corrente()
-    df_tess_dash, df_vers_dash = dati_quote(ini_dash, fin_dash)
-    da_incassare_dash = quote.situazione_quote(df_tess_dash, parametri_esercizio(etich_dash), df_vers_dash)["Da versare (€)"].clip(lower=0).sum()
+    etich_stag_dash = stagione_sportiva()[2]
+    df_tess_dash, df_vers_dash = dati_quote(etich_stag_dash)
+    da_incassare_dash = quote.situazione_quote(df_tess_dash, parametri_esercizio(etich_stag_dash), df_vers_dash)["Da versare (€)"].clip(lower=0).sum()
     cifre = []
     if con_persone:
         cifre.append(("Anagrafiche attive", int(num_tesserati), f"{int(num_giocatori)} giocano"))

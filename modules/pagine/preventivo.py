@@ -6,7 +6,7 @@ import pandas as pd
 import streamlit as st
 from modules import esercizio, preventivo, solleciti
 from modules.pagine.comune import (db_write, leggi_df, excel_da_fogli, mese_inizio_esercizio, movimenti_costi_ricavi, parametri_esercizio,
-    dati_quote, puo_salvare, scheda_attiva)
+    dati_quote, puo_salvare, scheda_attiva, stagione_sportiva)
 
 def pagina_preventivo():
     st.subheader(":material/flag: Preventivo e consuntivo dell'esercizio")
@@ -43,8 +43,8 @@ def pagina_preventivo():
         b1, b2 = st.columns(2)
         if b1.button("⚙️ Proponi dai parametri della stagione", key=chiave + "da_param",
                      help="Quote dovute dai tesserati attivi e costi di tesseramenti, affiliazione e iscrizione ai campionati."):
-            df_tess_pv, _ = dati_quote(ini_pv, fin_pv)
-            proposta = preventivo.proposta_da_parametri(df_tess_pv, parametri_esercizio(es_pv))
+            df_tess_pv, _ = dati_quote(stagione_sportiva(ini_pv)[2])
+            proposta = preventivo.proposta_da_parametri(df_tess_pv, parametri_esercizio(stagione_sportiva(ini_pv)[2]))
             if not proposta:
                 st.warning(f"Nessun parametro impostato per l'esercizio {es_pv} (Impostazioni → Parametri stagione).")
             for codice, importo in proposta.items():

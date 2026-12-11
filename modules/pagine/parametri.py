@@ -5,9 +5,10 @@ import base64
 import datetime
 import pandas as pd
 import streamlit as st
-from modules import esercizio, quote, solleciti
+from modules import esercizio, quote, solleciti, stagione
 from modules.pagine.comune import (CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, get_conto_id, post_journal, leggi_impostazione,
-    salva_impostazioni, puo_salvare, mese_inizio_esercizio, saldi_conti_prima_del, parametri_esercizio, dati_quote, crediti_residui, scheda_attiva)
+    salva_impostazioni, puo_salvare, mese_inizio_esercizio, saldi_conti_prima_del, parametri_esercizio, dati_quote, crediti_residui, scheda_attiva,
+    mese_inizio_stagione, stagioni_vicine)
 
 # ---------------------------------------------------------
 # 3. RICEVUTE ISTITUZIONALI (ART. 4 DPR 633/72)
@@ -15,16 +16,21 @@ from modules.pagine.comune import (CATEGORIE_LISTA, nome_squadra, db_write, legg
 def pagina_parametri():
     st.subheader(":material/settings: Parametri della stagione: costi dei tesseramenti e quote")
 
-    mese_ini_par = mese_inizio_esercizio()
-    oggi_par = datetime.date.today()
-    periodi_par = {}
-    for d in (oggi_par - datetime.timedelta(days=365), oggi_par, oggi_par + datetime.timedelta(days=365)):
-        ini_p, fin_p, etich_p = esercizio.periodo_esercizio(d, mese_ini_par)
-        periodi_par[etich_p] = (ini_p, fin_p)
-    etich_cor = esercizio.periodo_esercizio(oggi_par, mese_ini_par)[2]
-    elenco_par = sorted(periodi_par, reverse=True)
-    es_par = st.selectbox("Esercizio / stagione", elenco_par, index=elenco_par.index(etich_cor))
-    ini_par, fin_par = periodi_par[es_par]
+    mese_ini_par = mese_inizio_stagione()
+    if puo_salvare():
+        with st.expander("📅 Inizio della stagione sportiva"):
+            mese_scelto = st.selectbox("La stagione inizia il 1° di", list(range(1, 13)), index=mese_ini_par - 1,
+                                       format_func=lambda m: esercizio.MESI[m - 1], key="mese_stagione")
+            st.caption("Vale per quote, previsionale, statistiche e disciplina (es. settembre se si segue l'ente). "
+                       "L'esercizio contabile si sceglie invece in Prima nota → Fine anno.")
+            if st.button("💾 Salva l'inizio stagione", disabled=mese_scelto == mese_ini_par, key="mese_stagione_salva"):
+                with db_write() as w_conn:
+                    salva_impostazioni(w_conn, {"mese_inizio_stagione": str(mese_scelto)})
+                st.session_state["flash"] = f"La stagione ora inizia a {esercizio.MESI[mese_scelto - 1].lower()}: controlla i parametri della stagione."
+                st.rerun()
+    prec_par, cor_par, succ_par = stagioni_vicine()
+    es_par = st.selectbox("Stagione", [succ_par, cor_par, prec_par], index=1)
+    ini_par, fin_par, _ = stagione.periodo_da_etichetta(es_par, mese_ini_par)
     df_par = parametri_esercizio(es_par)
 
     if puo_salvare():
@@ -73,7 +79,7 @@ def pagina_parametri():
         st.caption("Costo per la società = quanto si paga all'ente per ogni tesseramento. Quota richiesta = quanto la società chiede alla persona. "
                    "Chi ha una quota personalizzata nella sua scheda (sezione Soci) paga quella.")
         if df_par.empty:
-            es_prec_par = esercizio.esercizio_precedente(ini_par, mese_ini_par)[2]
+            es_prec_par = stagione.precedente(es_par, mese_ini_par)
             df_prec_par = parametri_esercizio(es_prec_par)
             if not df_prec_par.empty and st.button(f"📋 Copia i valori della stagione {es_prec_par}"):
                 with db_write() as w_conn:
@@ -129,7 +135,7 @@ def pagina_parametri():
             st.session_state["flash"] = f"{squadre[cat_par]} torna a usare i valori di tutte le squadre."
             st.rerun()
 
-    df_tess_par, df_vers_par = dati_quote(ini_par, fin_par)
+    df_tess_par, df_vers_par = dati_quote(es_par)
 
     if scheda_tariffe == schede_tariffe[1]:
         df_sit = quote.situazione_quote(df_tess_par, df_par, df_vers_par)
@@ -140,8 +146,8 @@ def pagina_parametri():
         solo_da_pagare = st.checkbox("Mostra solo chi deve ancora pagare", value=False)
         vista_sit = df_sit[df_sit["Da versare (€)"] > 0] if solo_da_pagare else df_sit
         tabella(vista_sit.drop(columns=["anagrafica_id"]), width="stretch", hide_index=True)
-        st.caption(f"Tesserati attivi. Versato = ricevute emesse dal {ini_par.strftime('%d/%m/%Y')} al {fin_par.strftime('%d/%m/%Y')} "
-                   "(escluse quelle che incassano quote degli esercizi precedenti).")
+        st.caption(f"Tesserati attivi. Versato = ricevute della stagione {es_par} (dal {ini_par.strftime('%d/%m/%Y')} al "
+                   f"{fin_par.strftime('%d/%m/%Y')}, salvo diversa competenza), escluse quelle che incassano quote precedenti.")
 
     if scheda_tariffe == schede_tariffe[2]:
         st.markdown(f"#### 📣 Solleciti per le quote della stagione {es_par}")
