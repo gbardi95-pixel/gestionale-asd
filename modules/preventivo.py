@@ -60,3 +60,29 @@ def totali(df_confronto):
     u = df_confronto[df_confronto["Tipo"] == "Uscita"]
     return (float(e["Preventivo (€)"].sum()), float(u["Preventivo (€)"].sum()),
             float(e["Consuntivo (€)"].sum()), float(u["Consuntivo (€)"].sum()))
+
+
+CONTO_SPONSOR = "50.02.001"
+
+
+def errori_previsionale(valori):
+    """Conti in cui la parte «entro fine esercizio» supera il totale di stagione. valori: {conto: (totale, entro)}."""
+    return [c for c, (totale, entro) in valori.items() if float(entro) > float(totale) + 0.005]
+
+
+def cassa_esercizio(precedente, corrente):
+    """Preventivo di cassa dell'esercizio: «dopo» della stagione precedente + «entro» di quella che inizia.
+    precedente, corrente: {conto: (totale, entro)} oppure None se la stagione non è stata preventivata."""
+    cassa = {}
+    for conto, (totale, entro) in (precedente or {}).items():
+        cassa[conto] = cassa.get(conto, 0.0) + float(totale) - float(entro)
+    for conto, (_, entro) in (corrente or {}).items():
+        cassa[conto] = cassa.get(conto, 0.0) + float(entro)
+    return {c: round(v, 2) for c, v in cassa.items() if round(v, 2)}
+
+
+def da_trovare_sponsor(previsto, tipi):
+    """Uscite previste meno entrate previste diverse dalle sponsorizzazioni. previsto: {conto: importo}; tipi: {conto: COSTO/RICAVO}."""
+    uscite = sum(float(v) for c, v in previsto.items() if tipi.get(c) == "COSTO")
+    altre = sum(float(v) for c, v in previsto.items() if tipi.get(c) == "RICAVO" and c != CONTO_SPONSOR)
+    return round(uscite - altre, 2)

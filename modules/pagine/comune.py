@@ -512,6 +512,55 @@ def movimenti_costi_ricavi(inizio, fine):
         GROUP BY p.codice, p.tipo
         """, [str(inizio), str(fine)])
 
+def movimenti_stagione(etichetta, fino_a=None):
+    """Dare e avere di ogni conto di costo e di ricavo di competenza della stagione, eventualmente solo fino a una data."""
+    inizio, fine, _ = stagione.periodo_da_etichetta(etichetta, mese_inizio_stagione())
+    return leggi_df(
+        """
+        SELECT p.codice, p.tipo, COALESCE(SUM(r.dare), 0.0) AS dare, COALESCE(SUM(r.avere), 0.0) AS avere
+        FROM righe_prima_nota r
+        JOIN movimenti_prima_nota m ON m.id = r.movimento_id
+        JOIN piano_dei_conti p ON p.id = r.sottoconto_id
+        WHERE p.tipo IN ('RICAVO', 'COSTO') AND m.data_registrazione <= ?
+          AND (m.stagione_competenza = ? OR (COALESCE(m.stagione_competenza, '') = '' AND m.data_registrazione BETWEEN ? AND ?))
+        GROUP BY p.codice, p.tipo
+        """, [str(fino_a or "9999-12-31"), etichetta, str(inizio), str(fine)])
+
+def _documenti_stagione(dove, parametri):
+    return leggi_df(
+        "SELECT m.id, m.data_registrazione, m.causale, m.stagione_competenza, SUM(r.dare) AS importo "
+        "FROM movimenti_prima_nota m JOIN righe_prima_nota r ON r.movimento_id = m.id JOIN piano_dei_conti p ON p.id = r.sottoconto_id "
+        "WHERE p.tipo IN ('RICAVO', 'COSTO') AND " + dove +
+        " GROUP BY m.id, m.data_registrazione, m.causale, m.stagione_competenza ORDER BY m.data_registrazione, m.id", parametri)
+
+def _due_mesi_prima(inizio):
+    mese, anno = inizio.month - 2, inizio.year
+    return inizio.replace(year=anno - 1, month=mese + 12) if mese < 1 else inizio.replace(month=mese)
+
+def documenti_da_confermare(etichetta):
+    """Costi e ricavi dei due mesi prima dell'inizio stagione senza competenza scelta: potrebbero riguardare la stagione nuova."""
+    inizio = stagione.periodo_da_etichetta(etichetta, mese_inizio_stagione())[0]
+    return _documenti_stagione("COALESCE(m.stagione_competenza, '') = '' AND m.data_registrazione >= ? AND m.data_registrazione < ?",
+                               [str(_due_mesi_prima(inizio)), str(inizio)])
+
+def documenti_della_stagione(etichetta):
+    inizio, fine, _ = stagione.periodo_da_etichetta(etichetta, mese_inizio_stagione())
+    return _documenti_stagione("(m.stagione_competenza = ? OR m.data_registrazione BETWEEN ? AND ?)", [etichetta, str(inizio), str(fine)])
+
+def salva_competenza(w_conn, scelte):
+    """Scrive la stagione di competenza di movimenti di prima nota ({id: etichetta o None}) e delle ricevute collegate."""
+    for mov_id, etichetta in scelte.items():
+        riga = w_conn.execute("SELECT numero_documento, data_registrazione FROM movimenti_prima_nota WHERE id = ?", [int(mov_id)]).fetchone()
+        w_conn.execute("UPDATE movimenti_prima_nota SET stagione_competenza = ? WHERE id = ?", [etichetta, int(mov_id)])
+        if riga:
+            w_conn.execute("UPDATE ricevute_istituzionali SET stagione_competenza = ? WHERE numero_ricevuta = ? AND data_emissione = ?",
+                           [etichetta, riga[0], riga[1]])
+
+def previsionale_salvato(etichetta):
+    """{conto: (totale, entro)} del previsionale di una stagione."""
+    df = leggi_df("SELECT codice_conto, totale, entro FROM preventivi_stagione WHERE stagione = ?", [etichetta])
+    return {r.codice_conto: (float(r.totale), float(r.entro)) for r in df.itertuples()}
+
 def parametri_esercizio(etichetta):
     """Costi e quote impostati per l'esercizio (vuoto se non ancora impostati)."""
     return leggi_df("SELECT voce, categoria, costo_societa, quota_richiesta FROM parametri_stagione WHERE esercizio = ?", [etichetta])

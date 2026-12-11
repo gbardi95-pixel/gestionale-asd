@@ -1,15 +1,21 @@
 """Pagina «Preventivo e consuntivo»."""
-from modules.pagine import comune
+from modules.pagine import comune, previsionale
 from modules.pagine.comune import tabella
 import datetime
 import pandas as pd
 import streamlit as st
-from modules import esercizio, preventivo, solleciti
+from modules import esercizio, preventivo, solleciti, stagione
 from modules.pagine.comune import (db_write, leggi_df, excel_da_fogli, mese_inizio_esercizio, movimenti_costi_ricavi, parametri_esercizio,
-    dati_quote, puo_salvare, scheda_attiva, stagione_sportiva)
+    dati_quote, puo_salvare, scheda_attiva, stagione_sportiva,
+    mese_inizio_stagione, previsionale_salvato)
 
 def pagina_preventivo():
-    st.subheader(":material/flag: Preventivo e consuntivo dell'esercizio")
+    st.subheader(":material/flag: Preventivo e consuntivo")
+    vista_pv = st.radio("Vista", ["Esercizio", "Stagione"], horizontal=True, key="pv_vista",
+                        help="Esercizio: per cassa, come il bilancio. Stagione: per competenza, per sapere quanto serve dagli sponsor.")
+    if vista_pv == "Stagione":
+        previsionale.vista_stagione()
+        return
     st.caption("Indica quanto prevedi di incassare e spendere per ogni voce: l'app lo confronta con quanto registrato in prima nota."
                if puo_salvare() else "Il preventivo a confronto con quanto registrato in prima nota.")
     mese_ini_pv = mese_inizio_esercizio()
@@ -56,6 +62,24 @@ def pagina_preventivo():
                 st.warning(f"Nessun movimento registrato nell'esercizio {etich_prec}.")
             for codice, importo in cons_prec.items():
                 st.session_state[chiave + codice] = max(float(importo), 0.0)
+
+        if st.button("📅 Riprendi dalle stagioni", key=chiave + "da_stagioni",
+                     help="Quello che resta della stagione precedente più quello che si prevede di muovere entro la fine dell'esercizio."):
+            mese_st = mese_inizio_stagione()
+            nuova_pv = stagione.periodo(fin_pv, mese_st)[2]
+            vecchia_pv = stagione.precedente(nuova_pv, mese_st)
+            if mese_st == mese_ini_pv:
+                richieste = [nuova_pv]
+                cassa = {c: t for c, (t, _) in previsionale_salvato(nuova_pv).items()}
+            else:
+                richieste = [vecchia_pv, nuova_pv]
+                cassa = preventivo.cassa_esercizio(previsionale_salvato(vecchia_pv), previsionale_salvato(nuova_pv))
+            mancanti = [s for s in richieste if not previsionale_salvato(s)]
+            if mancanti:
+                st.warning(f"Previsionale non ancora fatto per la stagione {', '.join(mancanti)}: la cifra proposta è parziale.")
+            if cassa:
+                for c in df_conti_pv.itertuples():
+                    st.session_state[chiave + c.codice] = max(float(cassa.get(c.codice, 0.0)), 0.0)
 
         valori_pv = {}
         for tipo_pv, titolo_pv in (("RICAVO", "**Entrate previste**"), ("COSTO", "**Uscite previste**")):
