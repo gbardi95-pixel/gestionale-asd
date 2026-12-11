@@ -6,7 +6,7 @@ import datetime
 import pandas as pd
 import streamlit as st
 from modules import esercizio, quote, solleciti, stagione
-from modules.pagine.comune import (CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, get_conto_id, post_journal, leggi_impostazione,
+from modules.pagine.comune import (dove_si_cambia, CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, get_conto_id, post_journal, leggi_impostazione,
     salva_impostazioni, puo_salvare, mese_inizio_esercizio, saldi_conti_prima_del, parametri_esercizio, dati_quote, crediti_residui, scheda_attiva,
     mese_inizio_stagione, stagioni_vicine,
     stagione_chiusa, chiudi_quote_stagione, esercizio_corrente)
@@ -18,70 +18,10 @@ def pagina_parametri():
     st.subheader(":material/settings: Parametri della stagione: costi dei tesseramenti e quote")
 
     mese_ini_par = mese_inizio_stagione()
-    if puo_salvare():
-        with st.expander("📅 Inizio della stagione sportiva"):
-            mese_scelto = st.selectbox("La stagione inizia il 1° di", list(range(1, 13)), index=mese_ini_par - 1,
-                                       format_func=lambda m: esercizio.MESI[m - 1], key="mese_stagione")
-            st.caption("Vale per quote, previsionale, statistiche e disciplina (es. settembre se si segue l'ente). "
-                       "L'esercizio contabile si sceglie invece in Prima nota → Fine anno.")
-            if st.button("💾 Salva l'inizio stagione", disabled=mese_scelto == mese_ini_par, key="mese_stagione_salva"):
-                with db_write() as w_conn:
-                    salva_impostazioni(w_conn, {"mese_inizio_stagione": str(mese_scelto)})
-                st.session_state["flash"] = f"La stagione ora inizia a {esercizio.MESI[mese_scelto - 1].lower()}: controlla i parametri della stagione."
-                st.rerun()
-    if puo_salvare():
-        with st.expander("🏛️ Posizione con l'ente (uso interno)"):
-            ente_ora = leggi_impostazione("posizione_ente_attiva", "0") == "1"
-            ente_scelta = st.toggle("Mostra la posizione con l'ente nell'infrannuale", value=ente_ora, key="ente_attiva")
-            st.caption("Per confrontare il dovuto e il pagato con l'estratto che manda l'ente.")
-            if ente_scelta != ente_ora:
-                with db_write() as w_conn:
-                    salva_impostazioni(w_conn, {"posizione_ente_attiva": "1" if ente_scelta else "0"})
-                st.session_state["flash"] = "Posizione con l'ente " + ("attivata." if ente_scelta else "nascosta.")
-                st.rerun()
     prec_par, cor_par, succ_par = stagioni_vicine()
     es_par = st.selectbox("Stagione", [succ_par, cor_par, prec_par], index=1, key="par_stagione")
     ini_par, fin_par, _ = stagione.periodo_da_etichetta(es_par, mese_ini_par)
     df_par = parametri_esercizio(es_par)
-
-    if puo_salvare():
-        with st.expander("🖼️ Logo dell'associazione (in cima al menu)"):
-            logo_attuale = comune.logo_societa()
-            if logo_attuale:
-                st.image(logo_attuale, width=100)
-            file_logo = st.file_uploader("Immagine del logo (PNG o JPG)", type=["png", "jpg", "jpeg"], key="logo_file")
-            st.caption("Viene ridotta in automatico e salvata nel database, non nel codice. Si vede in cima al menu a ogni accesso.")
-            c_logo1, c_logo2, _ = st.columns([1, 1, 2])
-            if c_logo1.button("💾 Salva il logo", disabled=file_logo is None):
-                try:
-                    piccolo = comune.riduci_logo(file_logo.getvalue())
-                except ValueError as errore_logo:
-                    st.error(str(errore_logo))
-                else:
-                    with db_write() as w_conn:
-                        salva_impostazioni(w_conn, {"societa_logo": base64.b64encode(piccolo).decode("ascii")})
-                    st.session_state["flash"] = "Logo salvato."
-                    st.rerun()
-            if logo_attuale and c_logo2.button("Togli il logo"):
-                with db_write() as w_conn:
-                    salva_impostazioni(w_conn, {"societa_logo": ""})
-                st.session_state["flash"] = "Logo tolto."
-                st.rerun()
-
-    if puo_salvare():
-        with st.expander("🎨 Aspetto dei colori"):
-            chiavi_asp = list(comune.NOMI_ASPETTO)
-            attuale_asp = leggi_impostazione("aspetto_colori", comune.ASPETTO_PREDEFINITO)
-            if attuale_asp not in chiavi_asp:
-                attuale_asp = comune.ASPETTO_PREDEFINITO
-            scelta_asp = st.radio("Colore delle icone e dei titoli del menu", chiavi_asp, index=chiavi_asp.index(attuale_asp),
-                                  format_func=comune.NOMI_ASPETTO.get, key="aspetto_scelta")
-            st.caption("Cambia solo i colori, non i dati. Vale per tutti gli utenti.")
-            if st.button("💾 Salva l'aspetto", disabled=scelta_asp == attuale_asp):
-                with db_write() as w_conn:
-                    salva_impostazioni(w_conn, {"aspetto_colori": scelta_asp})
-                st.session_state["flash"] = "Aspetto salvato."
-                st.rerun()
 
     schede_tariffe = ["💶 Costi e quote", "📋 Situazione quote", "📣 Solleciti", "🏛️ Costo tesseramenti"]
     scheda_tariffe = scheda_attiva(schede_tariffe, "tariffe_scheda")
@@ -176,26 +116,7 @@ def pagina_parametri():
                    "direttamente in WhatsApp o nella posta. Telefono ed email si inseriscono nella scheda della persona (Soci).")
         modello_soll = leggi_impostazione("testo_sollecito", solleciti.TESTO_PREDEFINITO)
         pagamento_soll = leggi_impostazione("istruzioni_pagamento", "")
-        with st.expander("✏️ Testo del messaggio e istruzioni di pagamento"):
-            with st.form("form_testo_sollecito"):
-                nuovo_modello = st.text_area("Testo del messaggio", value=modello_soll, height=120)
-                st.caption("Parole tra graffe sostituite in automatico: " +
-                           "; ".join(f"{k} = {v}" for k, v in solleciti.SEGNAPOSTO.items()))
-                nuovo_pagamento = st.text_input("Istruzioni di pagamento", value=pagamento_soll,
-                                                placeholder="es. Puoi pagare con bonifico all'IBAN IT00 X000 0000 0000 0000 0000 000 o in contanti al campo")
-                fs1, fs2 = st.columns(2)
-                if fs1.form_submit_button("💾 Salva il testo"):
-                    with db_write() as w_conn:
-                        salva_impostazioni(w_conn, {"testo_sollecito": nuovo_modello.strip() or solleciti.TESTO_PREDEFINITO,
-                                                    "istruzioni_pagamento": nuovo_pagamento.strip()})
-                    st.session_state["flash"] = "Testo dei solleciti salvato."
-                    st.rerun()
-                if fs2.form_submit_button("↩️ Ripristina il testo predefinito"):
-                    with db_write() as w_conn:
-                        salva_impostazioni(w_conn, {"testo_sollecito": solleciti.TESTO_PREDEFINITO})
-                    st.session_state["flash"] = "Ripristinato il testo predefinito dei solleciti."
-                    st.rerun()
-
+        dove_si_cambia("il testo e le istruzioni di pagamento")
         ini_es_soll, fin_es_soll, es_soll = esercizio_corrente()
         df_arr_soll = crediti_residui(es_soll, ini_es_soll, fin_es_soll, "SOCIO")
         df_contatti_soll = leggi_df("SELECT id, telefono, email FROM anagrafiche")

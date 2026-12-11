@@ -44,7 +44,8 @@ assert not at.exception, at.exception
 assert len(json.loads(c.execute("SELECT valore FROM impostazioni WHERE chiave = ?", [f"posizione_ente_{stag}"]).fetchone()[0])) == 3
 
 # si attiva e si spegne dai Parametri
-at = b.nuovo(f, "pagina_parametri")
+at = b.nuovo(f, "pagina_impostazioni")
+b.vai(at, "impostazioni_scheda", "Aspetto")
 at.toggle(key="ente_attiva").set_value(False).run()
 assert not at.exception, at.exception
 assert c.execute("SELECT valore FROM impostazioni WHERE chiave = 'posizione_ente_attiva'").fetchone()[0] == "0"

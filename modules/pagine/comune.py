@@ -715,10 +715,21 @@ def pulsante_condividi(file_pdf, testo, chiave):
 }})();
 </script>""", unsafe_allow_javascript=True)
 
+def dove_si_cambia(cosa="il testo del messaggio", pagina="modelli-messaggi", nome="Modelli messaggi"):
+    """Indicazione, nei punti d'uso, di dove si modifica un'impostazione (solo per chi può arrivarci)."""
+    if not utenti.pagina_permessa(utente_corrente()["ruolo"], pagina):
+        return
+    st.caption(f"Per cambiare {cosa}: Impostazioni → {nome}.")
+    if pagina in pagine_menu():
+        st.page_link(pagine_menu()[pagina], label=f"Apri {nome}", icon="✏️")
+
+
 def azioni_ricevute(ricevute, nome, telefono, email, chiave):
     """PDF delle ricevute e messaggio pronto per WhatsApp o email (ricevute = [(id, numero, causale, importo), ...])."""
     societa = dati_societa()
-    testo = solleciti.testo_ricevuta(nome, [(n, c, i) for _, n, c, i in ricevute], societa.get("denominazione") or NOME_SOCIETA)
+    testo = solleciti.testo_ricevuta(nome, [(n, c, i) for _, n, c, i in ricevute], societa.get("denominazione") or NOME_SOCIETA,
+                                     leggi_impostazione("testo_ricevuta", ""))
+    dove_si_cambia()
     pulsante_condividi([(f"ricevuta_{str(numero).replace('/', '-')}.pdf", pdf_ricevuta(rid, tuple(sorted(societa.items()))))
                         for rid, numero, _, _ in ricevute], testo, chiave)
     for rid, numero, _, _ in ricevute:

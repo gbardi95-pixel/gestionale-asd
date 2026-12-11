@@ -4,7 +4,7 @@ from modules.pagine.comune import tabella
 import pandas as pd
 import streamlit as st
 from modules import qualifiche, quote, solleciti
-from modules.pagine.comune import (pagine_menu, db_write, get_ro_conn, leggi_df, prossimo_numero, post_journal, riscrivi_movimento,
+from modules.pagine.comune import (dove_si_cambia, pagine_menu, db_write, get_ro_conn, leggi_df, prossimo_numero, post_journal, riscrivi_movimento,
     leggi_impostazione, salva_impostazioni, CAUSALE_EROGAZIONE, CAMPI_SOCIETA, dati_societa, righe_incasso, emetti_ricevuta,
     salva_pdf_ricevuta, dividi_incasso, esercizio_corrente, parametri_esercizio, dati_quote, crediti_residui, azioni_ricevute, PAGAMENTI,
     stagione_sportiva, stagioni_vicine)
@@ -47,16 +47,9 @@ def pagina_ricevute():
 
     societa_ric = dati_societa()
     mancanti_soc = [CAMPI_SOCIETA["societa_" + k] for k in ("sede", "cf") if not societa_ric.get({"cf": "codice_fiscale"}.get(k, k))]
-    with st.expander("🏛️ Dati dell'associazione stampati sulle ricevute" + (" ⚠️ da completare" if mancanti_soc else "")):
-        with st.form("dati_societa"):
-            nuovi_soc = {chiave: st.text_input(etichetta, value=leggi_impostazione(chiave, comune.NOME_SOCIETA if chiave == "societa_denominazione" else ""))
-                         for chiave, etichetta in CAMPI_SOCIETA.items()}
-            if st.form_submit_button("💾 Salva i dati dell'associazione"):
-                with db_write() as w_conn:
-                    salva_impostazioni(w_conn, {k: v.strip() for k, v in nuovi_soc.items()})
-                st.session_state["flash"] = "Dati dell'associazione salvati."
-                st.rerun()
-
+    if mancanti_soc:
+        st.warning("⚠️ Sulle ricevute mancano dei dati dell'associazione: " + ", ".join(mancanti_soc) + ".")
+        dove_si_cambia("i dati dell'associazione", "impostazioni", "Impostazioni generali")
     if "tesseramento" in pagine_menu():
         st.page_link(pagine_menu()["tesseramento"], label="Tesseramento di una persona nuova, con certificato e ricevuta in un solo passaggio", icon="📝")
     with st.expander("➕ Aggiungi una persona che non si tessera (es. chi fa un'erogazione liberale)"):

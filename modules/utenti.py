@@ -17,7 +17,7 @@ RUOLI = {
 PAGINE_RUOLO = {
     "ADMIN": None,
     "SEGRETERIA": {"dashboard", "account", "tesseramento", "soci", "distinte", "convocazioni", "ricevute", "sponsor", "spese", "collaboratori",
-                   "prima-nota", "preventivo", "parametri", "piano-dei-conti", "backup"},
+                   "prima-nota", "preventivo", "parametri", "piano-dei-conti", "backup", "impostazioni", "modelli-messaggi"},
     "ALLENATORE": {"dashboard", "account", "convocazioni", "distinte"},
     "CONSULTAZIONE": {"dashboard", "account", "prima-nota", "preventivo"},
     "REVISORE": {"dashboard", "account", "prima-nota", "preventivo"},

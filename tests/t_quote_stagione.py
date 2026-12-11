@@ -55,7 +55,8 @@ assert c.execute("SELECT COUNT(*) FROM parametri_stagione WHERE esercizio = ?", 
 for pagina in ("pagina_ricevute", "pagina_tesseramento", "pagina_dashboard", "pagina_preventivo"):
     b.nuovo(f, pagina)
 # il mese di inizio della stagione si sceglie dai Parametri
-at = b.nuovo(f, "pagina_parametri")
+at = b.nuovo(f, "pagina_impostazioni")
+b.vai(at, "impostazioni_scheda", "Stagione")
 at.selectbox(key="mese_stagione").set_value(9)
 at.button(key="mese_stagione_salva").click().run()
 assert not at.exception, at.exception
