@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 from modules import distinte, qualifiche, utenti
 from modules.pagine.comune import (utente_corrente, ETICHETTE_SQUADRE, db_write, leggi_df, valore_pulito, scheda_attiva,
-    situazione_disciplinare, segno_disciplina)
+    area_sportiva, solo_proprie_squadre, situazione_disciplinare, segno_disciplina)
 
 def modello_distinta_bytes():
     """Modello Word della distinta: quello caricato dall'app se presente, altrimenti quello generico del progetto."""
@@ -44,6 +44,7 @@ def pulsante_pdf_distinta(distinta_id, chiave):
                            mime="application/pdf", key=chiave + "_dl")
 
 def pagina_distinte():
+    area_sportiva()
     st.subheader(":material/assignment: Distinte di gara")
 
     RUOLI_DISTINTA = ["Allenatore", "Allenatore in seconda", "Dirigente accompagnatore", "Presidente", "Vice presidente",
@@ -57,7 +58,7 @@ def pagina_distinte():
         ORDER BY d.data_gara DESC, d.id DESC
         """,
     )
-    if utenti.limita_squadre(utente_corrente()["ruolo"]):
+    if solo_proprie_squadre():
         # L'allenatore vede le distinte con giocatori delle sue squadre (e quelle ancora senza giocatori)
         df_cat_dist = leggi_df(
             "SELECT DISTINCT r.distinta_id, t.categoria FROM distinte_gara_righe r JOIN tesserati_calcio t ON t.anagrafica_id = r.anagrafica_id "
@@ -77,7 +78,7 @@ def pagina_distinte():
             "(SELECT COUNT(*) FROM presenze_evento p WHERE p.evento_id = e.id AND p.stato = 'CONVOCATO') AS convocati "
             "FROM eventi_squadra e WHERE e.tipo = 'PARTITA' AND e.data BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM distinte_gara d WHERE d.evento_id = e.id) "
             "ORDER BY e.data, e.id", [str(datetime.date.today() - datetime.timedelta(days=30)), str(datetime.date.today() + datetime.timedelta(days=14))])
-        if utenti.limita_squadre(utente_corrente()["ruolo"]):
+        if solo_proprie_squadre():
             df_conv = df_conv[df_conv["categoria"].isin(utente_corrente()["squadre"])]
         conv_righe = {f"c{int(r.id)}": r for r in df_conv.itertuples()}
         for chiave_cv, r in conv_righe.items():
@@ -117,7 +118,7 @@ def pagina_distinte():
             ORDER BY a.denominazione
             """,
         )
-        if utenti.limita_squadre(utente_corrente()["ruolo"]):  # l'allenatore vede i suoi giocatori e lo staff
+        if solo_proprie_squadre():  # l'allenatore vede i suoi giocatori e lo staff
             df_pers = df_pers[df_pers["categoria"].isin(utente_corrente()["squadre"] + ["STAFF"])]
         df_pers = df_pers.drop_duplicates("id")
 
@@ -398,7 +399,7 @@ def pagina_distinte():
                 "- Tabella staff: come sopra con `{%tr for d in dirigenti|righe(5) %}` e i campi `{{ d.ruolo }}`, `{{ d.nome }}`, "
                 "`{{ d.tipo_tessera }}`, `{{ d.tessera }}`, `{{ d.tipo_doc }}`, `{{ d.num_doc }}`."
             )
-        if utenti.limita_squadre(utente_corrente()["ruolo"]):
+        if solo_proprie_squadre():
             st.caption("Il modello vale per tutta la società: lo cambiano la segreteria o l'amministratore.")
         else:
             file_modello = st.file_uploader("Carica modello Word (.docx)", type=["docx"], key="modello_distinta_upl")

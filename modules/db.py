@@ -761,6 +761,8 @@ def init_db(versione_schema=None):
         "ALTER TABLE eventi_squadra ADD COLUMN numero_gara TEXT;",
         # Profilo revisore: sola lettura limitata alla parte contabile e fiscale
         "ALTER TABLE utenti ADD COLUMN revisore INTEGER NOT NULL DEFAULT 0;",
+        # Socio abbinato all'utente (vuoto = non ancora abbinato)
+        "ALTER TABLE utenti ADD COLUMN anagrafica_id INTEGER;",
     ):
         try:
             cursor.execute(alter_sql)

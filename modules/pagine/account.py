@@ -11,7 +11,7 @@ def pagina_account():
                 "Si cambia dai Secrets dell'app su Streamlit; gli accessi personali si creano dalla pagina «Utenti e registro».")
         return
     st.write(f"**{utente['nome']}** — nome utente `{utente['nome_utente']}` — ruolo: {utenti.RUOLI.get(utente['ruolo'], utente['ruolo'])}")
-    if utenti.limita_squadre(utente["ruolo"]):
+    if utenti.limita_squadre(utente["ruolo"], utente.get("squadre"), True):
         st.write("Squadre: " + (", ".join(utente["squadre"]) or "nessuna (chiedi all'amministratore di assegnartele)"))
     with st.form("cambio_password", clear_on_submit=True):
         st.markdown("**🔑 Cambia la password**")

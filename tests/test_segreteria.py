@@ -5,8 +5,12 @@ import streamlit as st
 
 f = prepara("t_segreteria", segreti=SEGRETI_ACCESSI)
 from modules import utenti
+nuovo(f, "pagina_dashboard")
+c = db()
+socia = c.execute("INSERT INTO anagrafiche (tipo, denominazione) VALUES ('SOCIO_CALCIATORE', 'Tesoriera Prova')").lastrowid
+c.execute("INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, categoria, gioca) VALUES (?, 'S1', 'STAFF', 0)", [socia]); c.commit()
 at = nuovo(f, "pagina_utenti")
-campo(at.text_input, "Nome e cognome").set_value("Tesoriera Prova")
+campo(at.selectbox, "Socio").set_value(socia)
 campo(at.text_input, "Nome utente per entrare").set_value("tesoreria")
 campo(at.selectbox, "Ruolo").set_value("SEGRETERIA")
 bottone(at, "Crea l'utente").click().run(); pw = at.code[0].value

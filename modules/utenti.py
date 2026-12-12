@@ -30,18 +30,28 @@ MINUTI_BLOCCO = 10
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1}
 
 
-def pagina_permessa(ruolo, url_path):
+PAGINE_SPORTIVE = {"convocazioni", "distinte"}
+
+
+def consigliere_che_allena(ruolo, squadre):
+    """Un consigliere con squadre assegnate fa anche l'allenatore di quelle squadre."""
+    return ruolo == "CONSULTAZIONE" and bool(squadre)
+
+
+def pagina_permessa(ruolo, url_path, squadre=()):
+    if url_path in PAGINE_SPORTIVE and consigliere_che_allena(ruolo, squadre):
+        return True
     permesse = PAGINE_RUOLO.get(ruolo, set())
     return permesse is None or url_path in permesse
 
 
-def puo_scrivere(ruolo):
-    return ruolo in ("ADMIN", "SEGRETERIA", "ALLENATORE")
+def puo_scrivere(ruolo, squadre=(), area_sportiva=False):
+    return ruolo in ("ADMIN", "SEGRETERIA", "ALLENATORE") or (area_sportiva and consigliere_che_allena(ruolo, squadre))
 
 
-def limita_squadre(ruolo):
-    """Solo gli allenatori vedono soltanto le proprie squadre."""
-    return ruolo == "ALLENATORE"
+def limita_squadre(ruolo, squadre=(), area_sportiva=False):
+    """Vedono soltanto le proprie squadre gli allenatori e, nelle pagine sportive, i consiglieri che allenano."""
+    return ruolo == "ALLENATORE" or (area_sportiva and consigliere_che_allena(ruolo, squadre))
 
 
 def vede_persone(ruolo):
@@ -105,6 +115,45 @@ def nome_utente_valido(nome):
 
 
 # ---------------------------------------------------------
+# UTENTI E SOCI
+# ---------------------------------------------------------
+MESSAGGIO_SOSPESO = "Accesso sospeso: non risulti tra i soci. Rivolgiti all'amministratore."
+# Socio = tessera di questa società (come nel libro soci), non inattivo e non ancora uscito; chi è in prestito resta socio
+_SQL_SOCIO = ("COALESCE(TRIM(t.numero_tessera), '') <> '' AND COALESCE(t.socio_altra_societa, 0) = 0 "
+              "AND COALESCE(t.stato, '') <> 'INATTIVO' AND (COALESCE(t.data_uscita, '') = '' OR t.data_uscita >= ?)")
+
+
+def soci(conn, oggi=None):
+    """[(anagrafica_id, nome, codice fiscale)] di chi è socio oggi."""
+    oggi = str(oggi or _adesso().date())
+    return [tuple(r) for r in conn.execute(
+        "SELECT DISTINCT a.id, a.denominazione, a.codice_fiscale FROM anagrafiche a JOIN tesserati_calcio t ON t.anagrafica_id = a.id "
+        f"WHERE {_SQL_SOCIO} ORDER BY a.denominazione, a.id", [oggi]).fetchall()]
+
+
+def _senza_requisito(conn, utente_id, oggi):
+    """True se l'utente è abbinato a una persona che non è (più) socio; il revisore non deve esserlo."""
+    riga = conn.execute("SELECT anagrafica_id, revisore FROM utenti WHERE id = ?", [int(utente_id)]).fetchone()
+    if riga is None or riga[0] is None or riga[1]:
+        return False
+    return conn.execute("SELECT 1 FROM anagrafiche a JOIN tesserati_calcio t ON t.anagrafica_id = a.id "
+                        f"WHERE a.id = ? AND {_SQL_SOCIO} LIMIT 1", [riga[0], str(oggi or _adesso().date())]).fetchone() is None
+
+
+def unico_amministratore(conn, utente_id, oggi=None):
+    """True se è un amministratore attivo e nessun altro amministratore attivo potrebbe entrare."""
+    amministratori = [r[0] for r in conn.execute("SELECT id FROM utenti WHERE ruolo = 'ADMIN' AND attivo = 1").fetchall()]
+    if int(utente_id) not in amministratori:
+        return False
+    return not any(a != int(utente_id) and not _senza_requisito(conn, a, oggi) for a in amministratori)
+
+
+def sospeso(conn, utente_id, oggi=None):
+    """Chi non è più socio non entra, salvo l'unico amministratore."""
+    return _senza_requisito(conn, utente_id, oggi) and not unico_amministratore(conn, utente_id, oggi)
+
+
+# ---------------------------------------------------------
 # ACCESSO
 # ---------------------------------------------------------
 def _adesso():
@@ -142,6 +191,8 @@ def verifica_accesso(conn, nome_utente, password, adesso=None):
             tentativi = 0
         conn.execute("UPDATE utenti SET tentativi_falliti = ?, bloccato_fino = ? WHERE id = ?", [tentativi, blocco, uid])
         return None, errore
+    if sospeso(conn, uid, adesso.date()):
+        return None, MESSAGGIO_SOSPESO
     conn.execute("UPDATE utenti SET tentativi_falliti = 0, bloccato_fino = NULL, ultimo_accesso = ? WHERE id = ?",
                  [adesso.isoformat(sep=" "), uid])
     return {"id": uid, "nome_utente": nu, "nome": nome, "ruolo": ruolo_letto(ruolo, revisore), "squadre": squadre_da_testo(squadre),
