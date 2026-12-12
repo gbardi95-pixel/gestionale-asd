@@ -42,14 +42,14 @@ def confronto(df_conti, previsto, realizzato):
             continue
         righe.append({
             "Tipo": "Entrata" if c.tipo == "RICAVO" else "Uscita",
-            "Conto": c.codice,
+            "Codice conto": c.codice,
             "Voce": c.nome,
             "Preventivo (€)": round(prev, 2),
-            "Consuntivo (€)": round(cons, 2),
-            "Differenza (€)": round(cons - prev, 2),
-            "Realizzato (%)": round(cons / prev * 100, 1) if prev else None,
+            "Realizzato (€)": round(cons, 2),
+            "Rispetto al preventivo (€)": round(cons - prev, 2),
+            "% del preventivo raggiunta": round(cons / prev * 100, 1) if prev else None,
         })
-    return pd.DataFrame(righe, columns=["Tipo", "Conto", "Voce", "Preventivo (€)", "Consuntivo (€)", "Differenza (€)", "Realizzato (%)"])
+    return pd.DataFrame(righe, columns=["Tipo", "Codice conto", "Voce", "Preventivo (€)", "Realizzato (€)", "Rispetto al preventivo (€)", "% del preventivo raggiunta"])
 
 
 def totali(df_confronto):
@@ -59,7 +59,7 @@ def totali(df_confronto):
     e = df_confronto[df_confronto["Tipo"] == "Entrata"]
     u = df_confronto[df_confronto["Tipo"] == "Uscita"]
     return (float(e["Preventivo (€)"].sum()), float(u["Preventivo (€)"].sum()),
-            float(e["Consuntivo (€)"].sum()), float(u["Consuntivo (€)"].sum()))
+            float(e["Realizzato (€)"].sum()), float(u["Realizzato (€)"].sum()))
 
 
 CONTO_SPONSOR = "50.02.001"
