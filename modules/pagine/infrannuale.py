@@ -20,13 +20,15 @@ def scheda(chiave, periodo, df_conti, previsto, realizzato_al, stagione_quote, n
     df = infrannuale.tabella(df_conti, previsto, realizzato_al(data))
     entrate, uscite = df[df["Tipo"] == "Entrata"], df[df["Tipo"] == "Uscita"]
     m1, m2, m3 = st.columns(3)
-    m1.metric("Avanzo a oggi", solleciti.euro(entrate["Realizzato (€)"].sum() - uscite["Realizzato (€)"].sum()))
-    m2.metric("Ancora da incassare (previsto)", solleciti.euro(entrate["Da qui alla fine (€)"].sum()))
-    m3.metric("Ancora da spendere (previsto)", solleciti.euro(uscite["Da qui alla fine (€)"].sum()))
+    m1.metric("Avanzo a oggi", solleciti.euro(entrate["Già incassato o pagato (€)"].sum() - uscite["Già incassato o pagato (€)"].sum()))
+    m2.metric("Ancora da incassare (previsto)", solleciti.euro(entrate["Ancora da incassare o pagare (€)"].sum()))
+    m3.metric("Ancora da spendere (previsto)", solleciti.euro(uscite["Ancora da incassare o pagare (€)"].sum()))
     if df.empty:
         st.info("Nessun importo previsto o registrato.")
     else:
         tabella(df, width="stretch", hide_index=True)
+        st.caption("«Rispetto al previsto»: importo già registrato meno quello previsto. Per le entrate + è meglio del previsto; "
+                   "per le uscite + vuol dire che si è speso più del previsto.")
     aperti = crediti_e_debiti(data, stagione_quote)
     st.markdown("#### Crediti e debiti aperti")
     st.caption("Quote, arretrati e sponsor sono la situazione di oggi; i debiti sono quelli in prima nota alla data scelta.")

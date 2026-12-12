@@ -1,11 +1,11 @@
 """Situazione infrannuale: previsto, realizzato e quanto manca; posizione con l'ente secondo il suo estratto."""
 import pandas as pd
 
-COLONNE = ["Tipo", "Conto", "Voce", "Previsto (€)", "Realizzato (€)", "Da qui alla fine (€)", "Differenza (€)"]
+COLONNE = ["Tipo", "Codice conto", "Voce", "Previsto in stagione (€)", "Già incassato o pagato (€)", "Ancora da incassare o pagare (€)", "Rispetto al previsto (€)"]
 
 
 def tabella(df_conti, previsto, realizzato):
-    """df_conti: codice, nome, tipo (COSTO o RICAVO). «Da qui alla fine» non scende sotto zero."""
+    """df_conti: codice, nome, tipo (COSTO o RICAVO). «Ancora da incassare o pagare» non scende sotto zero."""
     righe = []
     for c in df_conti.itertuples():
         prev = round(float(previsto.get(c.codice, 0.0)), 2)

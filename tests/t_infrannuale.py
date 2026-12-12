@@ -10,10 +10,10 @@ import streamlit as st
 from modules import infrannuale
 
 conti = pd.DataFrame([{"codice": "40.01.006", "nome": "Iscrizione", "tipo": "COSTO"}, {"codice": "50.01.004", "nome": "Quote", "tipo": "RICAVO"}])
-t = infrannuale.tabella(conti, {"40.01.006": 100}, {"40.01.006": 130, "50.01.004": 20}).set_index("Conto")
-assert t.loc["40.01.006", "Da qui alla fine (€)"] == 0 and t.loc["40.01.006", "Differenza (€)"] == 30
-assert t.loc["50.01.004", "Previsto (€)"] == 0 and t.loc["50.01.004", "Realizzato (€)"] == 20
-assert list(infrannuale.tabella(conti, {"40.01.006": 100}, {"40.01.006": 40})["Da qui alla fine (€)"]) == [60]
+t = infrannuale.tabella(conti, {"40.01.006": 100}, {"40.01.006": 130, "50.01.004": 20}).set_index("Codice conto")
+assert t.loc["40.01.006", "Ancora da incassare o pagare (€)"] == 0 and t.loc["40.01.006", "Rispetto al previsto (€)"] == 30
+assert t.loc["50.01.004", "Previsto in stagione (€)"] == 0 and t.loc["50.01.004", "Già incassato o pagato (€)"] == 20
+assert list(infrannuale.tabella(conti, {"40.01.006": 100}, {"40.01.006": 40})["Ancora da incassare o pagare (€)"]) == [60]
 
 voci = [{"voce": "Iscrizione", "importo": 850, "precedente": False}, {"voce": "Multa", "importo": 20, "precedente": True},
         {"voce": "Acconto", "importo": -300, "precedente": False}]
