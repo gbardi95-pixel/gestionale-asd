@@ -77,7 +77,7 @@ def db_write():
     Ogni salvataggio finisce nel registro attività con l'utente, la pagina e le tabelle modificate.
     """
     utente = utente_corrente()
-    if not utenti.puo_scrivere(utente["ruolo"]):
+    if not puo_salvare():
         st.error("Il tuo profilo è di sola consultazione: le modifiche non vengono salvate.")
         st.stop()
     conn = get_connection()
@@ -658,7 +658,16 @@ def ripristina_scelta(chiave, predefinita):
 
 def puo_salvare():
     """False per i profili in sola lettura: moduli e pulsanti che salvano non si mostrano."""
-    return utenti.puo_scrivere(utente_corrente()["ruolo"])
+    u = utente_corrente()
+    return utenti.puo_scrivere(u["ruolo"], u.get("squadre"), st.session_state.get("_area_sportiva", False))
+
+def area_sportiva():
+    """La chiamano in testa le pagine delle squadre: lì un consigliere che allena salva e vede le sue squadre."""
+    st.session_state["_area_sportiva"] = True
+
+def solo_proprie_squadre():
+    u = utente_corrente()
+    return utenti.limita_squadre(u["ruolo"], u.get("squadre"), st.session_state.get("_area_sportiva", False))
 
 def scheda_attiva(etichette, chiave):
     """Selettore di schede che ricorda dove sei, anche dopo un salvataggio o se il telefono ricarica la pagina (la scheda resta nell'indirizzo).
@@ -717,7 +726,7 @@ def pulsante_condividi(file_pdf, testo, chiave):
 
 def dove_si_cambia(cosa="il testo del messaggio", pagina="modelli-messaggi", nome="Modelli messaggi"):
     """Indicazione, nei punti d'uso, di dove si modifica un'impostazione (solo per chi può arrivarci)."""
-    if not utenti.pagina_permessa(utente_corrente()["ruolo"], pagina):
+    if not utenti.pagina_permessa(utente_corrente()["ruolo"], pagina, utente_corrente().get("squadre")):
         return
     st.caption(f"Per cambiare {cosa}: Impostazioni → {nome}.")
     if pagina in pagine_menu():

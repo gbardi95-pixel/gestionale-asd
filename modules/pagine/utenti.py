@@ -7,6 +7,14 @@ import streamlit as st
 from modules import utenti
 from modules.pagine.comune import (utente_corrente, CATEGORIE_LISTA, nome_squadra, db_write, get_ro_conn, scheda_attiva)
 
+ETICHETTA_SQUADRE = "Squadre (allenatori, dirigenti di squadra e consiglieri che allenano)"
+
+
+def squadre_da_salvare(ruolo, squadre):
+    """Le squadre valgono solo per allenatori e consiglieri che allenano."""
+    return ",".join(squadre) or None if ruolo in ("ALLENATORE", "CONSULTAZIONE") else None
+
+
 def registro_attivita():
     st.caption("Chi ha salvato, modificato o eliminato cosa, e gli accessi. Le righe non si possono modificare dall'app.")
     r1, r2, r3 = st.columns(3)
@@ -48,11 +56,19 @@ def pagina_utenti():
             st.code(pw, language=None)
         conn_ut = get_ro_conn()  # sempre aggiornata: ultimo accesso e blocchi cambiano a ogni tentativo di accesso
         try:
-            df_ut = pd.read_sql_query("SELECT id, nome_utente, nome, ruolo, squadre, attivo, ultimo_accesso, bloccato_fino, revisore FROM utenti "
+            df_ut = pd.read_sql_query("SELECT id, nome_utente, nome, ruolo, squadre, attivo, ultimo_accesso, bloccato_fino, revisore, anagrafica_id FROM utenti "
                                       "ORDER BY attivo DESC, nome", conn_ut)
         finally:
             conn_ut.close()
         df_ut["ruolo"] = [utenti.ruolo_letto(r, v) for r, v in zip(df_ut["ruolo"], df_ut["revisore"])]
+        conn_so = get_ro_conn()
+        try:
+            soci = utenti.soci(conn_so)
+            sospesi = {int(i) for i in df_ut["id"] if utenti.sospeso(conn_so, i)}
+        finally:
+            conn_so.close()
+        nomi_soci = {int(a): nome + (f" ({cf})" if cf else "") for a, nome, cf in soci}
+        abbinati = {int(r.id): None if pd.isna(r.anagrafica_id) else int(r.anagrafica_id) for r in df_ut.itertuples()}
         if df_ut.empty:
             st.info("Nessun utente ancora: crea il primo qui sotto (per te stesso, come amministratore).")
         else:
@@ -61,22 +77,38 @@ def pagina_utenti():
                 "Ruolo": df_ut["ruolo"].map(utenti.RUOLI),
                 "Squadre": [", ".join(nome_squadra(s) for s in utenti.squadre_da_testo(v)) for v in df_ut["squadre"]],
                 "Attivo": df_ut["attivo"].map({1: "Sì", 0: "No"}),
+                "Socio": ["—" if ruolo == "REVISORE" and abbinati[i] is None else "da abbinare" if abbinati[i] is None
+                          else "non entra: non è più socio" if i in sospesi else "Sì" if abbinati[i] in nomi_soci else "non più socio"
+                          for i, ruolo in zip(df_ut["id"], df_ut["ruolo"])],
                 "Ultimo accesso": pd.to_datetime(df_ut["ultimo_accesso"], errors="coerce").dt.strftime("%d/%m/%Y %H:%M").fillna("mai"),
             })
             tabella(vista_ut, width="stretch", hide_index=True)
+            mancanti = [r.nome for r in df_ut.itertuples() if r.attivo and r.ruolo != "REVISORE" and abbinati[r.id] is None]
+            if mancanti:
+                st.warning(f"Utenti da abbinare a un socio: {', '.join(mancanti)}. Finché non sono abbinati continuano a entrare.")
+            ex_soci = [r.nome for r in df_ut.itertuples()
+                       if r.attivo and r.ruolo == "ADMIN" and abbinati[r.id] is not None and abbinati[r.id] not in nomi_soci and r.id not in sospesi]
+            if ex_soci:
+                st.warning(f"{', '.join(ex_soci)}: non risulta più tra i soci, ma entra ancora perché è l'unico amministratore.")
 
         with st.form("nuovo_utente", clear_on_submit=True):
             st.markdown("**➕ Nuovo utente**")
             n1, n2 = st.columns(2)
-            nome_nu = n1.text_input("Nome e cognome")
+            socio_nu = n1.selectbox("Socio", [None, *nomi_soci], format_func=lambda a: "— nessuno (solo per il Revisore) —" if a is None else nomi_soci[a],
+                                    help="Obbligatorio per tutti tranne il Revisore. L'elenco mostra chi è socio oggi.")
+            nome_nu = n1.text_input("Nome e cognome (solo se non scegli un socio)")
             utente_nu = n2.text_input("Nome utente per entrare", placeholder="es. mario.rossi",
                                       help="Solo lettere minuscole, numeri, punto, trattino; da 3 a 30 caratteri.")
             n3, n4 = st.columns(2)
             ruolo_nu = n3.selectbox("Ruolo", list(utenti.RUOLI), format_func=utenti.RUOLI.get)
-            squadre_nu = n4.multiselect("Squadre (solo per allenatori e dirigenti di squadra)", squadre_possibili, format_func=nome_squadra)
+            squadre_nu = n4.multiselect(ETICHETTA_SQUADRE, squadre_possibili, format_func=nome_squadra)
             if st.form_submit_button("Crea l'utente", type="primary"):
                 utente_nu = utente_nu.strip().lower()
-                if not nome_nu.strip():
+                if socio_nu is not None:
+                    nome_nu = next(nome for a, nome, _ in soci if a == socio_nu)
+                if ruolo_nu != "REVISORE" and socio_nu is None:
+                    st.error("Scegli il socio: è obbligatorio per tutti tranne il Revisore.")
+                elif not nome_nu.strip():
                     st.error("Scrivi nome e cognome.")
                 elif not utenti.nome_utente_valido(utente_nu):
                     st.error("Nome utente non valido: solo lettere minuscole, numeri, punto, trattino (da 3 a 30 caratteri).")
@@ -88,9 +120,10 @@ def pagina_utenti():
                     pw_nu = utenti.password_provvisoria()
                     try:
                         with db_write() as w_conn:
-                            w_conn.execute("INSERT INTO utenti (nome_utente, nome, ruolo, revisore, squadre, password_hash) VALUES (?, ?, ?, ?, ?, ?)",
-                                           [utente_nu, nome_nu.strip(), *utenti.ruolo_da_salvare(ruolo_nu), ",".join(squadre_nu) if ruolo_nu == "ALLENATORE" else None,
-                                            utenti.cifra_password(pw_nu)])
+                            w_conn.execute("INSERT INTO utenti (nome_utente, nome, ruolo, revisore, squadre, password_hash, anagrafica_id) "
+                                           "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                           [utente_nu, nome_nu.strip(), *utenti.ruolo_da_salvare(ruolo_nu), squadre_da_salvare(ruolo_nu, squadre_nu),
+                                            utenti.cifra_password(pw_nu), socio_nu])
                         st.session_state["ut_password_nuova"] = (nome_nu.strip(), pw_nu)
                         st.rerun()
                     except Exception as ex_nu:
@@ -104,21 +137,36 @@ def pagina_utenti():
             with st.form(f"modifica_utente_{uid}"):
                 m1, m2 = st.columns(2)
                 ruolo_mod = m1.selectbox("Ruolo", list(utenti.RUOLI), index=list(utenti.RUOLI).index(riga["ruolo"]), format_func=utenti.RUOLI.get)
-                squadre_mod = m2.multiselect("Squadre (solo per allenatori e dirigenti di squadra)", squadre_possibili, format_func=nome_squadra,
+                squadre_mod = m2.multiselect(ETICHETTA_SQUADRE, squadre_possibili, format_func=nome_squadra,
                                              default=[s for s in utenti.squadre_da_testo(riga["squadre"]) if s in squadre_possibili])
+                attuale = abbinati[uid]
+                scelte_socio = [None, *nomi_soci] + ([attuale] if attuale is not None and attuale not in nomi_soci else [])
+                socio_mod = st.selectbox("Socio", scelte_socio, index=scelte_socio.index(attuale),
+                                         format_func=lambda a: "— nessuno —" if a is None else nomi_soci.get(a, f"{riga['nome']} (non più socio)"))
                 attivo_mod = st.checkbox("Attivo (può entrare)", value=bool(riga["attivo"]),
                                          help="Chi lascia la società va disattivato, non cancellato: il registro attività resta leggibile.")
                 if pd.notna(riga["bloccato_fino"]):
                     st.caption(f"Accesso bloccato per troppi tentativi fino a {str(riga['bloccato_fino'])[11:16]}: salvando si sblocca.")
                 if st.form_submit_button("💾 Salva le modifiche"):
+                    conn_am = get_ro_conn()
+                    try:
+                        solo_lui = utenti.unico_amministratore(conn_am, uid)
+                    finally:
+                        conn_am.close()
                     if uid == io_stesso and (ruolo_mod != "ADMIN" or not attivo_mod):
                         st.error("Non puoi togliere a te stesso il ruolo di amministratore o disattivarti.")
+                    elif solo_lui and (ruolo_mod != "ADMIN" or not attivo_mod):
+                        st.error("È l'unico amministratore: non si può disattivare né cambiargli ruolo. Prima creane un altro.")
+                    elif attivo_mod and ruolo_mod != "REVISORE" and socio_mod is None and not solo_lui:
+                        st.error("Scegli il socio: è obbligatorio per tutti tranne il Revisore.")
                     elif ruolo_mod == "ALLENATORE" and not squadre_mod:
                         st.error("Scegli almeno una squadra per l'allenatore.")
                     else:
                         with db_write() as w_conn:
-                            w_conn.execute("UPDATE utenti SET ruolo = ?, revisore = ?, squadre = ?, attivo = ?, tentativi_falliti = 0, bloccato_fino = NULL WHERE id = ?",
-                                           [*utenti.ruolo_da_salvare(ruolo_mod), ",".join(squadre_mod) if ruolo_mod == "ALLENATORE" else None, int(attivo_mod), uid])
+                            w_conn.execute("UPDATE utenti SET ruolo = ?, revisore = ?, squadre = ?, attivo = ?, anagrafica_id = ?, nome = ?, "
+                                           "tentativi_falliti = 0, bloccato_fino = NULL WHERE id = ?",
+                                           [*utenti.ruolo_da_salvare(ruolo_mod), squadre_da_salvare(ruolo_mod, squadre_mod), int(attivo_mod), socio_mod,
+                                            next((nome for a, nome, _ in soci if a == socio_mod), riga["nome"]), uid])
                         st.session_state["flash"] = f"Utente {riga['nome']} aggiornato."
                         st.rerun()
             if st.button("🔑 Genera una nuova password provvisoria", key="ut_reset",

@@ -39,7 +39,7 @@ _ricarica_moduli_cambiati()  # deve stare prima degli import da modules
 from modules import utenti
 from modules.db import init_db, usa_turso, versione_schema_db
 from modules.pagine import comune
-from modules.pagine.comune import (ACCESSO_GENERALE, utente_corrente, scrivi_accesso, _cambia_password, sincronizza_letture, leggi_df,
+from modules.pagine.comune import (ACCESSO_GENERALE, utente_corrente, scrivi_accesso, _cambia_password, sincronizza_letture, leggi_df, get_ro_conn,
     leggi_impostazione, GIORNI_PROMEMORIA_BACKUP)
 from modules.pagine.account import pagina_account
 from modules.pagine.utenti import pagina_utenti
@@ -65,7 +65,7 @@ from modules.pagine.squadra import pagina_squadra
 # ---------------------------------------------------------
 # Incrementare a ogni modifica dello schema del DB: forza init_db() (e le migrazioni)
 # anche quando Streamlit Cloud aggiorna il codice senza riavviare il server.
-VERSIONE_SCHEMA_DB = 25
+VERSIONE_SCHEMA_DB = 26
 
 @st.cache_resource(show_spinner="Avvio dell'app…")
 def _setup_database(versione_schema):
@@ -154,7 +154,7 @@ def _rientro_ricordato():
             r = conn.execute("SELECT id, nome_utente, nome, ruolo, squadre, cambio_password, revisore FROM utenti WHERE id = ?", [int(uid)]).fetchone()
             utente = {"id": r[0], "nome_utente": r[1], "nome": r[2], "ruolo": utenti.ruolo_letto(r[3], r[6]), "squadre": utenti.squadre_da_testo(r[4]),
                       "cambio_password": bool(r[5])} if r else None
-            valida = valida and utente is not None
+            valida = valida and utente is not None and not utenti.sospeso(conn, uid)
         if not valida:
             utenti.cancella_ricordo(conn, chiave)
             return None
@@ -201,6 +201,8 @@ def _verifica_accesso():
         if st.session_state.pop("_cookie_cancella", False):
             _scrivi_cookie_ricordami("", 0)
         st.title(f"⚽ {APP_TITLE}")
+        if st.session_state.pop("_sospeso", False):
+            st.error(utenti.MESSAGGIO_SOSPESO)
         if not ACCESSI_PERSONALI:
             _accesso_generale("login_generale")
         elif int(leggi_df("SELECT COUNT(*) AS n FROM utenti WHERE attivo = 1")["n"].iloc[0]) == 0:
@@ -235,9 +237,19 @@ def _verifica_accesso():
     if utente and ACCESSI_PERSONALI:
         # Ruolo, squadre e disattivazione decisi dall'amministratore valgono subito, anche a chi è già dentro
         df_ut = leggi_df("SELECT nome, ruolo, squadre, attivo, revisore FROM utenti WHERE id = ?", [utente["id"]])
-        if df_ut.empty or not int(df_ut["attivo"].iloc[0]):
+        fuori = df_ut.empty or not int(df_ut["attivo"].iloc[0])
+        non_socio = False
+        if not fuori:
+            conn_socio = get_ro_conn()
+            try:
+                non_socio = utenti.sospeso(conn_socio, utente["id"])
+            finally:
+                conn_socio.close()
+        if fuori or non_socio:
             for chiave in ("autenticato", "utente"):
                 st.session_state.pop(chiave, None)
+            if non_socio:
+                st.session_state["_sospeso"] = True
             st.rerun()
         utente.update(nome=df_ut["nome"].iloc[0], ruolo=utenti.ruolo_letto(df_ut["ruolo"].iloc[0], df_ut["revisore"].iloc[0]), squadre=utenti.squadre_da_testo(df_ut["squadre"].iloc[0]))
         if utente.get("cambio_password"):
@@ -307,9 +319,6 @@ if "flash_error" in st.session_state:
 # Nome dell'app in piccolo in cima a ogni pagina: lo spazio resta al contenuto (il titolo grande solo nella pagina di accesso)
 st.markdown('<style>[data-testid="stMainBlockContainer"] {padding-top: 2.5rem;}</style>', unsafe_allow_html=True)
 st.caption(f"⚽ {APP_TITLE}")
-if not utenti.puo_scrivere(UTENTE["ruolo"]):
-    st.info("👁️ Profilo di sola consultazione: puoi vedere i dati ma non salvare modifiche.")
-
 MENU = {
     ":material/home: Generale": [
         (pagina_dashboard, "Dashboard e scadenze", ":material/dashboard:", "dashboard"),
@@ -343,7 +352,7 @@ pagina_iniziale = utenti.PAGINA_INIZIALE.get(UTENTE["ruolo"], "dashboard")
 pagine_menu, sezioni_menu = {}, {}
 for sezione, voci in MENU.items():
     for funzione, titolo, icona, url in voci:
-        if utenti.pagina_permessa(UTENTE["ruolo"], url):
+        if utenti.pagina_permessa(UTENTE["ruolo"], url, UTENTE["squadre"]):
             pagine_menu[url] = st.Page(funzione, title=titolo, icon=icona, url_path=url, default=url == pagina_iniziale)
             sezioni_menu.setdefault(sezione, []).append(pagine_menu[url])
 logo_associazione = comune.logo_societa()
@@ -372,4 +381,7 @@ if "backup" in pagine_menu:
             st.session_state["avviso_backup_mostrato"] = True
             st.toast("È ora di scaricare la copia di sicurezza dei dati (pagina Backup ed esportazioni).", icon="💾")
 
+st.session_state["_area_sportiva"] = False  # la riaccendono le pagine delle squadre
+if not utenti.puo_scrivere(UTENTE["ruolo"], UTENTE["squadre"], pagina.url_path in utenti.PAGINE_SPORTIVE):
+    st.info("👁️ Profilo di sola consultazione: puoi vedere i dati ma non salvare modifiche.")
 pagina.run()

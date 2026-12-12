@@ -28,10 +28,15 @@ j = c.execute("INSERT INTO anagrafiche (tipo, denominazione) VALUES ('SOCIO_CALC
 c.execute("INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, categoria, gioca) VALUES (?, 'T2', 'JUNIORES', 1)", [j])
 c.commit()
 password = {}
+socio = {}
+for n, nome in enumerate(("Presidente Prova", "Mister Prova", "Revisore Prova", "Senza Squadre"), start=1):
+    socio[nome] = c.execute("INSERT INTO anagrafiche (tipo, denominazione) VALUES ('SOCIO_CALCIATORE', ?)", [nome]).lastrowid
+    c.execute("INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, categoria, gioca) VALUES (?, ?, 'STAFF', 0)", [socio[nome], f"S{n}"])
+c.commit()
 for nome, nu, ruolo, squadre in (("Presidente Prova", "presidente", "ADMIN", []), ("Mister Prova", "mister", "ALLENATORE", ["PRIMA_SQUADRA"]),
                                  ("Revisore Prova", "revisore", "CONSULTAZIONE", []), ("Senza Squadre", "vuoto", "ALLENATORE", [])):
     at = nuovo(f, "pagina_utenti")
-    campo(at.text_input, "Nome e cognome").set_value(nome)
+    campo(at.selectbox, "Socio").set_value(socio[nome])
     campo(at.text_input, "Nome utente per entrare").set_value(nu)
     sel = campo(at.selectbox, "Ruolo"); sel.set_value(ruolo)
     if squadre: campo(at.multiselect, "Squadre").set_value(squadre)

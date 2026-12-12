@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 from modules import calendario, disciplina, qualifiche, quote, solleciti, sportbit, squadra, utenti
 from modules.pagine.comune import (dove_si_cambia, utente_corrente, CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, valore_pulito, leggi_impostazione,
-    salva_impostazioni, stagione_sportiva, scheda_attiva, registra_spesa, situazione_disciplinare, segno_disciplina)
+    salva_impostazioni, puo_salvare, area_sportiva, solo_proprie_squadre, stagione_sportiva, scheda_attiva, registra_spesa, situazione_disciplinare, segno_disciplina)
 
 def importa_da_sportbit(ev_id, ev, nomi_sq):
     """Risultato, reti, ammonizioni ed espulsioni della partita letti dalla pagina pubblica di Sportbit, da controllare prima di applicarli."""
@@ -153,7 +153,7 @@ def scheda_disciplina(con_contabilita):
     st.markdown("**📥 Importa il comunicato ufficiale**")
     st.caption("Carica il PDF del comunicato: il programma legge solo ciò che riguarda la tua società (ammonizioni, diffide, squalifiche, ammende, "
                "reti dei marcatori). I nomi delle altre società non vengono salvati. Prima di registrare vedi cosa ha letto e puoi correggerlo.")
-    file = st.file_uploader("Comunicato (PDF)", type="pdf", key="disc_pdf") if utenti.puo_scrivere(utente_corrente()["ruolo"]) else None
+    file = st.file_uploader("Comunicato (PDF)", type="pdf", key="disc_pdf") if puo_salvare() else None
     if file is not None:
         try:
             testo = disciplina.testo_pdf(file.getvalue())
@@ -287,7 +287,7 @@ def scheda_disciplina(con_contabilita):
         "SELECT p.anagrafica_id, c.numero, c.data, COALESCE(a.denominazione, p.nome_comunicato) AS persona, p.tipo, p.giornate, p.fino_al, p.importo, p.spesa_id "
         "FROM provvedimenti_disciplinari p JOIN comunicati_disciplina c ON c.id = p.comunicato_id LEFT JOIN anagrafiche a ON a.id = p.anagrafica_id "
         "ORDER BY c.data DESC, c.numero DESC, p.id")
-    if utenti.limita_squadre(utente_corrente()["ruolo"]):  # l'allenatore vede i provvedimenti dei giocatori delle sue squadre e quelli della società
+    if solo_proprie_squadre():  # l'allenatore vede i provvedimenti dei giocatori delle sue squadre e quelli della società
         proprie = set(leggi_df("SELECT anagrafica_id FROM tesserati_calcio WHERE categoria IN (%s)" % ",".join("?" * len(utente_corrente()["squadre"])) ,
                                list(utente_corrente()["squadre"]))["anagrafica_id"]) if utente_corrente()["squadre"] else set()
         df_reg = df_reg[(df_reg["tipo"] == "AMMENDA") | df_reg["anagrafica_id"].isin(proprie)]
@@ -317,7 +317,7 @@ def importa_calendario(cat_sq):
         st.caption("Da Sportbit: «Calendario PDF-XLS» → «Calendario per singola squadra» → scarica l'Excel e caricalo qui. Le partite compaiono già pronte "
                    "per le convocazioni e le distinte (squadre, data, ora, campo). Se ricarichi un calendario aggiornato, le partite già presenti "
                    "vengono aggiornate senza toccare convocati e note. Il modello atteso è quello di Sportbit: con un altro formato il programma lo segnala.")
-        file = st.file_uploader("File Excel del calendario", type=["xlsx"], key="cal_xlsx") if utenti.puo_scrivere(utente_corrente()["ruolo"]) else None
+        file = st.file_uploader("File Excel del calendario", type=["xlsx"], key="cal_xlsx") if puo_salvare() else None
         if file is None:
             return
         try:
@@ -414,6 +414,7 @@ def togli_dalla_convocazione(ev, nomi, non_idonei):
 
 
 def pagina_squadra():
+    area_sportiva()
     st.subheader(":material/campaign: Convocazioni e presenze")
     categorie_sq = [c for c in CATEGORIE_LISTA if c != "STAFF"]
     df_gioc = leggi_df(
@@ -425,7 +426,7 @@ def pagina_squadra():
         ORDER BY a.denominazione
         """)
     usate = [c for c in categorie_sq if c in set(df_gioc["categoria"])] or categorie_sq
-    if utenti.limita_squadre(utente_corrente()["ruolo"]):
+    if solo_proprie_squadre():
         usate = [c for c in categorie_sq if c in utente_corrente()["squadre"]]
         if not usate:
             st.info("Non hai ancora squadre assegnate: chiedi all'amministratore di indicarle nella pagina «Utenti e registro».")
@@ -455,7 +456,7 @@ def pagina_squadra():
             "Disciplina": [situazioni[int(a)][1] if int(a) in situazioni else "" for a in gioc_cat["id"]],
         }), width="stretch", hide_index=True, column_config={"Giocatore": st.column_config.TextColumn(pinned=True)})
         st.caption(f"{len(gioc_cat)} giocatori attivi.")
-        if utenti.puo_scrivere(utente_corrente()["ruolo"]) and nomi_sq:
+        if puo_salvare() and nomi_sq:
             compila_ruoli_campo(cat_sq, gioc_cat)
 
     if scheda_squadra == schede_squadra[0]:

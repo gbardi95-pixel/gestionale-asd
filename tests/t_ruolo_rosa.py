@@ -21,8 +21,8 @@ for nome, categoria, gioca, stato, ruolo in (("Mario Senzaruolo", "PRIMA_SQUADRA
               [aid, categoria, gioca, stato, ruolo])
     ids[nome] = aid
 for i, ruolo in ((1, "ALLENATORE"), (2, "CONSULTAZIONE")):
-    c.execute("INSERT INTO utenti (id, nome_utente, nome, ruolo, squadre, password_hash, cambio_password) VALUES (?, ?, 'Prova', ?, 'PRIMA_SQUADRA', 'x', 0)",
-              [i, f"utente{i}", ruolo])
+    c.execute("INSERT INTO utenti (id, nome_utente, nome, ruolo, squadre, password_hash, cambio_password) VALUES (?, ?, 'Prova', ?, ?, 'x', 0)",
+              [i, f"utente{i}", ruolo, "PRIMA_SQUADRA" if ruolo == "ALLENATORE" else None])
 c.commit()
 
 
@@ -30,7 +30,7 @@ def apri(i, ruolo):
     st.cache_data.clear()
     at = AppTest.from_file(f, default_timeout=120)
     at.session_state["autenticato"] = True
-    at.session_state["utente"] = {"id": i, "nome_utente": f"utente{i}", "nome": "Prova", "ruolo": ruolo, "squadre": ["PRIMA_SQUADRA"], "cambio_password": False}
+    at.session_state["utente"] = {"id": i, "nome_utente": f"utente{i}", "nome": "Prova", "ruolo": ruolo, "squadre": ["PRIMA_SQUADRA"] if ruolo == "ALLENATORE" else [], "cambio_password": False}
     at.session_state["pagina_test"] = "pagina_squadra"
     at.run()
     vai(at, "squadra_scheda", "Rosa")
