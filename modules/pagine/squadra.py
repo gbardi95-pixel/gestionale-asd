@@ -7,7 +7,7 @@ import urllib.parse
 import pandas as pd
 import streamlit as st
 from modules import calendario, disciplina, qualifiche, quote, solleciti, sportbit, squadra, utenti
-from modules.pagine.comune import (utente_corrente, CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, valore_pulito, leggi_impostazione,
+from modules.pagine.comune import (dove_si_cambia, utente_corrente, CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, valore_pulito, leggi_impostazione,
     salva_impostazioni, stagione_sportiva, scheda_attiva, registra_spesa, situazione_disciplinare, segno_disciplina)
 
 def importa_da_sportbit(ev_id, ev, nomi_sq):
@@ -569,7 +569,8 @@ def pagina_squadra():
             df_conv = leggi_df("SELECT p.anagrafica_id, a.denominazione FROM presenze_evento p JOIN anagrafiche a ON a.id = p.anagrafica_id "
                                "WHERE p.evento_id = ? AND p.stato = 'CONVOCATO' ORDER BY a.denominazione", [ev_sel])
             conv_nomi = df_conv["denominazione"].tolist()
-            testo_cv = squadra.testo_convocazione({k: (None if pd.isna(v) else v) for k, v in riga_ev.items()}, conv_nomi, comune.NOME_SOCIETA)
+            testo_cv = squadra.testo_convocazione({k: (None if pd.isna(v) else v) for k, v in riga_ev.items()}, conv_nomi, comune.NOME_SOCIETA,
+                                                 leggi_impostazione("testo_convocazione", ""))
             motivi_salvata = motivi_cert(riga_ev["data"])
             fuori_regola = [a for a in leggi_df("SELECT anagrafica_id FROM presenze_evento WHERE evento_id = ? AND stato = 'CONVOCATO'",
                                                 [ev_sel])["anagrafica_id"] if motivi_salvata.get(int(a))]
@@ -577,6 +578,7 @@ def pagina_squadra():
                 st.error("🛑 **In questa convocazione ci sono giocatori che non possono giocare**\n\n"
                          + "\n".join(f"- 🛑 {nomi_sq[int(a)]}: {motivi_salvata[int(a)]}" for a in fuori_regola))
             st.code(testo_cv, language=None, wrap_lines=True)
+            dove_si_cambia()
             b1, b2 = st.columns([1, 1])
             b1.link_button("💬 Condividi su WhatsApp", "https://wa.me/?text=" + urllib.parse.quote(testo_cv),
                            help="Si apre WhatsApp: scegli il gruppo della squadra.")

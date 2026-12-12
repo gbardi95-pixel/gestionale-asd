@@ -111,7 +111,7 @@ print("preventivo OK")
 # 6. Dashboard: il Consigliere vede i messaggi pronti ma non può cambiarne il testo; l'amministratore sì
 at = apri(CONSIGLIERE, "pagina_dashboard")
 assert not salvataggi(at) and not at.text_area and any("Ada Alfa" in m.value for m in at.markdown), salvataggi(at)
-assert any(x.startswith("💾 Salva il testo") for x in salvataggi(apri(ADMIN, "pagina_dashboard")))
+assert any(x.startswith("💾 Salva") for x in salvataggi(apri(ADMIN, "pagina_messaggi")))   # i testi si cambiano lì
 print("dashboard OK")
 
 # 7. Il proprio account: la password si può sempre cambiare

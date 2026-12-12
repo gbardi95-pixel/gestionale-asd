@@ -17,7 +17,7 @@ RUOLI = {
 PAGINE_RUOLO = {
     "ADMIN": None,
     "SEGRETERIA": {"dashboard", "account", "tesseramento", "soci", "distinte", "convocazioni", "ricevute", "sponsor", "spese", "collaboratori",
-                   "prima-nota", "preventivo", "parametri", "piano-dei-conti", "backup"},
+                   "prima-nota", "preventivo", "parametri", "piano-dei-conti", "backup", "impostazioni", "modelli-messaggi"},
     "ALLENATORE": {"dashboard", "account", "convocazioni", "distinte"},
     "CONSULTAZIONE": {"dashboard", "account", "prima-nota", "preventivo"},
     "REVISORE": {"dashboard", "account", "prima-nota", "preventivo"},
@@ -206,6 +206,7 @@ ETICHETTE_TABELLE = {
     "distinte_gara": "distinta di gara", "distinte_gara_righe": None, "eventi_squadra": "convocazione/allenamento",
     "presenze_evento": "presenze", "impostazioni": "impostazioni", "piano_dei_conti": "piano dei conti",
     "parametri_stagione": "parametri stagione", "preventivi": "preventivo", "utenti": "utenti",
+    "preventivi_stagione": "previsionale di stagione", "arretrati_stagione": "arretrati di quota",
     "esercizi_chiusi": "chiusura esercizio", "registro_attivita": None,
 }
 VERBI = {"INSERT": "inserito", "UPDATE": "modificato", "DELETE": "eliminato", "REPLACE": "inserito"}

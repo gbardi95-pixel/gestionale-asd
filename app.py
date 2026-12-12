@@ -49,6 +49,8 @@ from modules.pagine.backup import pagina_backup
 from modules.pagine.dashboard import pagina_dashboard
 from modules.pagine.soci import pagina_soci
 from modules.pagine.parametri import pagina_parametri
+from modules.pagine.impostazioni import pagina_impostazioni
+from modules.pagine.messaggi import pagina_messaggi
 from modules.pagine.tesseramento import pagina_tesseramento
 from modules.pagine.distinte import pagina_distinte
 from modules.pagine.ricevute import pagina_ricevute
@@ -63,7 +65,7 @@ from modules.pagine.squadra import pagina_squadra
 # ---------------------------------------------------------
 # Incrementare a ogni modifica dello schema del DB: forza init_db() (e le migrazioni)
 # anche quando Streamlit Cloud aggiorna il codice senza riavviare il server.
-VERSIONE_SCHEMA_DB = 24
+VERSIONE_SCHEMA_DB = 25
 
 @st.cache_resource(show_spinner="Avvio dell'app…")
 def _setup_database(versione_schema):
@@ -329,7 +331,9 @@ MENU = {
         (pagina_preventivo, "Preventivo e consuntivo", ":material/flag:", "preventivo"),
     ],
     ":material/settings: Impostazioni": [
+        (pagina_impostazioni, "Impostazioni generali", ":material/tune:", "impostazioni"),
         (pagina_parametri, "Parametri stagione", ":material/settings:", "parametri"),
+        (pagina_messaggi, "Modelli messaggi", ":material/chat:", "modelli-messaggi"),
         (pagina_piano_conti, "Piano dei conti", ":material/account_tree:", "piano-dei-conti"),
         (pagina_backup, "Backup ed esportazioni", ":material/save:", "backup"),
         (pagina_utenti, "Utenti e registro" if ACCESSI_PERSONALI else "Registro attività", ":material/lock:" if ACCESSI_PERSONALI else ":material/history:", "utenti"),
@@ -348,7 +352,7 @@ if logo_associazione:
     # Streamlit limita il logo a 2,5 rem di altezza: qui lo portiamo a 6 rem
     st.html("<style>img[data-testid='stSidebarLogo'] {height: 6rem !important; max-width: 100%; object-fit: contain;}"
             "[data-testid='stSidebarHeader'] {height: auto !important; min-height: 7rem; align-items: flex-start;}</style>")
-# Colore di accento (rosso del logo): si sceglie in Parametri > Aspetto. Testi e pulsanti restano invariati
+# Colore di accento (rosso del logo): si sceglie in Impostazioni generali > Aspetto. Testi e pulsanti restano invariati
 _aspetto = comune.leggi_impostazione("aspetto_colori", comune.ASPETTO_PREDEFINITO)
 _css_aspetto = comune.CSS_ASPETTO.get(_aspetto, comune.CSS_ASPETTO[comune.ASPETTO_PREDEFINITO])
 if _css_aspetto:

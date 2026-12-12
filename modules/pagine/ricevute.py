@@ -4,9 +4,10 @@ from modules.pagine.comune import tabella
 import pandas as pd
 import streamlit as st
 from modules import qualifiche, quote, solleciti
-from modules.pagine.comune import (pagine_menu, db_write, get_ro_conn, leggi_df, prossimo_numero, post_journal, riscrivi_movimento,
+from modules.pagine.comune import (dove_si_cambia, pagine_menu, db_write, get_ro_conn, leggi_df, prossimo_numero, post_journal, riscrivi_movimento,
     leggi_impostazione, salva_impostazioni, CAUSALE_EROGAZIONE, CAMPI_SOCIETA, dati_societa, righe_incasso, emetti_ricevuta,
-    salva_pdf_ricevuta, dividi_incasso, esercizio_corrente, parametri_esercizio, dati_quote, crediti_residui, azioni_ricevute, PAGAMENTI)
+    salva_pdf_ricevuta, dividi_incasso, esercizio_corrente, parametri_esercizio, dati_quote, crediti_residui, azioni_ricevute, PAGAMENTI,
+    stagione_sportiva, stagioni_vicine)
 
 def movimento_ricevuta(conn, numero, data):
     """Id della scrittura di prima nota nata da una ricevuta (stesso numero e stessa data), None se non c'è."""
@@ -46,16 +47,9 @@ def pagina_ricevute():
 
     societa_ric = dati_societa()
     mancanti_soc = [CAMPI_SOCIETA["societa_" + k] for k in ("sede", "cf") if not societa_ric.get({"cf": "codice_fiscale"}.get(k, k))]
-    with st.expander("🏛️ Dati dell'associazione stampati sulle ricevute" + (" ⚠️ da completare" if mancanti_soc else "")):
-        with st.form("dati_societa"):
-            nuovi_soc = {chiave: st.text_input(etichetta, value=leggi_impostazione(chiave, comune.NOME_SOCIETA if chiave == "societa_denominazione" else ""))
-                         for chiave, etichetta in CAMPI_SOCIETA.items()}
-            if st.form_submit_button("💾 Salva i dati dell'associazione"):
-                with db_write() as w_conn:
-                    salva_impostazioni(w_conn, {k: v.strip() for k, v in nuovi_soc.items()})
-                st.session_state["flash"] = "Dati dell'associazione salvati."
-                st.rerun()
-
+    if mancanti_soc:
+        st.warning("⚠️ Sulle ricevute mancano dei dati dell'associazione: " + ", ".join(mancanti_soc) + ".")
+        dove_si_cambia("i dati dell'associazione", "impostazioni", "Impostazioni generali")
     if "tesseramento" in pagine_menu():
         st.page_link(pagine_menu()["tesseramento"], label="Tesseramento di una persona nuova, con certificato e ricevuta in un solo passaggio", icon="📝")
     with st.expander("➕ Aggiungi una persona che non si tessera (es. chi fa un'erogazione liberale)"):
@@ -102,14 +96,17 @@ def pagina_ricevute():
             causale_custom = c5.text_input("Dettaglio / Anno Sociale", value=f"Anno {anno_ric}")
             importo = c6.number_input("Importo Incassato (€)", min_value=0.01, step=10.0)
 
-            pagamento = st.selectbox("Modalità Pagamento", ["BONIFICO", "POS", "PAYPAL", "CONTANTI"],
-                                     help="Per la detrazione delle spese sportive dei ragazzi serve un pagamento tracciabile (non contanti).")
+            c_pag, c_stag = st.columns(2)
+            pagamento = c_pag.selectbox("Modalità Pagamento", ["BONIFICO", "POS", "PAYPAL", "CONTANTI"],
+                                        help="Per la detrazione delle spese sportive dei ragazzi serve un pagamento tracciabile (non contanti).")
+            competenza = c_stag.selectbox("Stagione di competenza", [None] + stagioni_vicine(), format_func=lambda s: s or "Quella della data",
+                                          help="Cambiala se la somma riguarda un'altra stagione, es. un acconto pagato prima che inizi.")
             v1, v2 = st.columns(2)
             versante_nome = v1.text_input("Pagato da (solo se diverso, es. il genitore)",
                                           help="Per la detrazione delle spese sportive dei figli la ricevuta deve indicare chi ha pagato.")
             versante_cf = v2.text_input("Codice fiscale di chi ha pagato")
             pregresso = st.checkbox(
-                "Incasso di una quota degli esercizi precedenti (già inserita tra i crediti di apertura)",
+                "Incasso di una quota precedente (arretrato o credito di apertura)",
                 help="La ricevuta riduce il credito verso il socio invece di registrare un nuovo ricavo, che è già stato contato nell'esercizio in cui la quota era dovuta.")
             dividi_erog = st.checkbox(
                 "Se si versa più della quota ancora dovuta, la parte in più è un'erogazione liberale (due ricevute)", value=True,
@@ -132,13 +129,14 @@ def pagina_ricevute():
                     aid_ric = int(soci_dict[socio_sel])
                     nome_ric = socio_sel.split(" (CF:")[0]
                     try:
-                        quota_ric, erog_ric, num_erog = dividi_incasso(aid_ric, data_ric, num_ric, tipo_causale, importo, pregresso, dividi_erog)
+                        quota_ric, erog_ric, num_erog = dividi_incasso(aid_ric, data_ric, num_ric, tipo_causale, importo, pregresso, dividi_erog,
+                                                                      competenza=competenza)
                         with db_write() as w_conn:
                             emetti_ricevuta(w_conn, num_ric, data_ric, aid_ric, tipo_causale, causale_custom, quota_ric, pagamento, pregresso,
-                                            versante_nome, versante_cf, nome_ric)
+                                            versante_nome, versante_cf, nome_ric, competenza=competenza)
                             if num_erog:
                                 emetti_ricevuta(w_conn, num_erog, data_ric, aid_ric, CAUSALE_EROGAZIONE, causale_custom, erog_ric, pagamento, False,
-                                                versante_nome, versante_cf, nome_ric)
+                                                versante_nome, versante_cf, nome_ric, competenza=competenza)
 
                         st.session_state["flash"] = (
                             f"Ricevute N. {num_ric} (quota {solleciti.euro(quota_ric)}) e N. {num_erog} (erogazione liberale {solleciti.euro(erog_ric)}) emesse e contabilizzate."
@@ -152,19 +150,20 @@ def pagina_ricevute():
         st.info("Nessun socio presente in anagrafica. Registra un nuovo socio per emettere le ricevute.")
 
     ini_ec, fin_ec, etich_ec = esercizio_corrente()
-    df_tess_ric, df_vers_ric = dati_quote(ini_ec, fin_ec)
-    df_sit_ric = quote.situazione_quote(df_tess_ric, parametri_esercizio(etich_ec), df_vers_ric)
+    etich_st = stagione_sportiva()[2]
+    df_tess_ric, df_vers_ric = dati_quote(etich_st)
+    df_sit_ric = quote.situazione_quote(df_tess_ric, parametri_esercizio(etich_st), df_vers_ric)
     da_pagare = df_sit_ric[df_sit_ric["Da versare (€)"] > 0]
     if not da_pagare.empty:
-        with st.expander(f"📋 Quote della stagione {etich_ec} ancora da versare: {len(da_pagare)} persone, {solleciti.euro(da_pagare['Da versare (€)'].sum())}"):
+        with st.expander(f"📋 Quote della stagione {etich_st} ancora da versare: {len(da_pagare)} persone, {solleciti.euro(da_pagare['Da versare (€)'].sum())}"):
             tabella(da_pagare.drop(columns=["anagrafica_id"]), width="stretch", hide_index=True)
-            st.caption("Importi dai Parametri Stagione (o dalla quota personalizzata della persona), meno le ricevute emesse nell'esercizio.")
+            st.caption("Importi dai Parametri Stagione (o dalla quota personalizzata della persona), meno le ricevute della stagione.")
     df_res_soci = crediti_residui(etich_ec, ini_ec, fin_ec, "SOCIO")
     if not df_res_soci.empty:
-        with st.expander(f"💰 Quote degli esercizi precedenti da incassare (esercizio {etich_ec}): {solleciti.euro(df_res_soci['residuo'].clip(lower=0).sum())}"):
-            st.caption("Crediti inseriti nell'apertura dell'esercizio, meno le ricevute emesse come «incasso di una quota degli esercizi precedenti».")
+        with st.expander(f"💰 Quote precedenti da incassare (esercizio {etich_ec}): {solleciti.euro(df_res_soci['residuo'].clip(lower=0).sum())}"):
+            st.caption("Crediti dell'apertura e arretrati delle stagioni chiuse, meno le ricevute emesse come «incasso di una quota precedente».")
             tabella(df_res_soci.rename(columns={"denominazione": "Socio", "iniziale": "Credito iniziale (€)", "incassato": "Incassato (€)",
-                                                     "residuo": "Da incassare (€)"}).drop(columns=["anagrafica_id", "addebitato"]),
+                                                     "residuo": "Da incassare (€)", "addebitato": "Arretrati chiusi (€)"}).drop(columns=["anagrafica_id"]),
                          width="stretch", hide_index=True)
 
     st.divider()
@@ -229,7 +228,7 @@ def modifica_ricevuta_ui(rid, df_soci):
             v1, v2 = st.columns(2)
             vers_m = v1.text_input("Pagato da (solo se diverso)", value=testo(ric["versante_nome"]), key=k + "vn")
             vers_cf_m = v2.text_input("Codice fiscale di chi ha pagato", value=testo(ric["versante_cf"]), key=k + "vc")
-            preg_m = st.checkbox("Incasso di una quota degli esercizi precedenti (già inserita tra i crediti di apertura)",
+            preg_m = st.checkbox("Incasso di una quota precedente (arretrato o credito di apertura)",
                                  value=bool(ric["credito_pregresso"]), key=k + "preg")
             if st.form_submit_button("💾 Salva le correzioni", type="primary"):
                 anno_m = str(data_m.year)

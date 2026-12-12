@@ -48,11 +48,22 @@ def componi(modello, nome, quota, arretrati, esercizio, pagamento, societa):
     return re.sub(r" {2,}", " ", testo).strip()
 
 
-def testo_ricevuta(nome, ricevute, societa):
+TESTO_RICEVUTA = "Ciao {nome}, grazie per il versamento: ti mandiamo {ricevute}. {societa}"
+SEGNAPOSTO_RICEVUTA = {
+    "{nome}": "nome della persona",
+    "{ricevute}": "«la ricevuta n. … (causale) di € …», o l'elenco se sono più di una",
+    "{societa}": "nome della società",
+}
+
+
+def testo_ricevuta(nome, ricevute, societa, modello=None):
     """Messaggio che accompagna le ricevute appena emesse: ricevute = [(numero, causale, importo), ...]."""
     elenco_ric = "; ".join(f"n. {n} ({c}) di {euro(i)}" for n, c, i in ricevute)
     parola = "le ricevute" if len(ricevute) > 1 else "la ricevuta"
-    return f"Ciao {nome}, grazie per il versamento: ti mandiamo {parola} {elenco_ric}. {societa or ''}".strip()
+    testo = modello or TESTO_RICEVUTA
+    for chiave, valore in (("{nome}", nome), ("{ricevute}", f"{parola} {elenco_ric}"), ("{societa}", societa or "")):
+        testo = testo.replace(chiave, str(valore))
+    return testo.strip()
 
 
 TESTO_CERTIFICATO = (

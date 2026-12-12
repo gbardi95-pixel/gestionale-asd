@@ -9,7 +9,7 @@ import time
 import pandas as pd
 import streamlit as st
 from contextlib import contextmanager
-from modules import backup, disciplina, esercizio, fattura_xml, incarichi, qualifiche, quote, ricevuta_pdf, solleciti, utenti
+from modules import backup, disciplina, esercizio, fattura_xml, incarichi, qualifiche, quote, ricevuta_pdf, solleciti, stagione, utenti
 from modules.db import ERRORE_ESERCIZIO_CHIUSO, connessione_replica, get_connection
 
 # Versione dello schema e valori letti dai Secrets: li riscrive app.py a ogni apertura di pagina
@@ -392,17 +392,19 @@ def righe_incasso(w_conn, tipo_causale, importo, pagamento, pregresso):
             (get_conto_id(w_conn, cod_ricavo), "Incasso credito verso socio" if pregresso else "Ricavo Istituzionale", 0.0, float(importo))]
 
 def emetti_ricevuta(w_conn, numero, data, anagrafica_id, tipo_causale, dettaglio, importo, pagamento, pregresso=False,
-                    versante_nome="", versante_cf="", nome_socio=""):
+                    versante_nome="", versante_cf="", nome_socio="", competenza=None):
     """Registra la ricevuta, la scrittura di prima nota e la copia del PDF com'è al momento dell'emissione."""
     causale = f"{tipo_causale} - {dettaglio}".strip(" -")
     rid = w_conn.execute(
         "INSERT INTO ricevute_istituzionali (numero_ricevuta, data_emissione, anagrafica_id, causale, importo, modalita_pagamento, marca_da_bollo, "
-        "credito_pregresso, versante_nome, versante_cf) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "credito_pregresso, versante_nome, versante_cf, stagione_competenza) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         # bollo 0: ASD esenti dall'imposta di bollo, art. 27-bis Tabella B DPR 642/1972 (art. 90 c. 6 L. 289/2002)
         [str(numero).strip(), str(data), int(anagrafica_id), causale, float(importo), str(pagamento), 0.0, int(pregresso),
-         (versante_nome or "").strip() or None, (versante_cf or "").strip().upper() or None]).lastrowid
-    post_journal(w_conn, data, numero, f"Incasso {tipo_causale} - {nome_socio}".strip(" -"), "ISTITUZIONALE",
-                 righe_incasso(w_conn, tipo_causale, importo, pagamento, pregresso))
+         (versante_nome or "").strip() or None, (versante_cf or "").strip().upper() or None, competenza]).lastrowid
+    mov = post_journal(w_conn, data, numero, f"Incasso {tipo_causale} - {nome_socio}".strip(" -"), "ISTITUZIONALE",
+                       righe_incasso(w_conn, tipo_causale, importo, pagamento, pregresso))
+    if competenza:
+        w_conn.execute("UPDATE movimenti_prima_nota SET stagione_competenza = ? WHERE id = ?", [competenza, mov])
     salva_pdf_ricevuta(w_conn, rid)
     return rid
 
@@ -422,17 +424,17 @@ def numero_successivo(numero):
     m = re.fullmatch(r"\s*(\d+)\s*/\s*(\d{4})\s*", str(numero))
     return f"{int(m.group(1)) + 1}/{m.group(2)}" if m else None
 
-def dividi_incasso(aid, data_ric, num_ric, tipo_causale, importo, pregresso, dividi_erog, da_versare=None):
+def dividi_incasso(aid, data_ric, num_ric, tipo_causale, importo, pregresso, dividi_erog, da_versare=None, competenza=None):
     """(quota, erogazione liberale, numero della seconda ricevuta) di un incasso; ValueError se non si può emettere.
 
-    Fino alla quota ancora dovuta nell'esercizio è quota, il resto è erogazione liberale (seconda ricevuta).
-    da_versare: quota ancora dovuta se già nota (persona appena inserita); altrimenti si calcola dalle ricevute dell'esercizio.
+    Fino alla quota ancora dovuta nella stagione è quota, il resto è erogazione liberale (seconda ricevuta).
+    da_versare: quota ancora dovuta se già nota (persona appena inserita); altrimenti si calcola dalle ricevute della stagione.
     """
     quota_ric, erog_ric = round(float(importo), 2), 0.0
     if dividi_erog and tipo_causale != CAUSALE_EROGAZIONE and not pregresso:
         if da_versare is None:
-            ini_q, fin_q, etich_q = esercizio.periodo_esercizio(data_ric, mese_inizio_esercizio())
-            df_t_q, df_v_q = dati_quote(ini_q, fin_q)
+            etich_q = competenza or stagione_sportiva(data_ric)[2]
+            df_t_q, df_v_q = dati_quote(etich_q)
             sit_q = quote.situazione_quote(df_t_q, parametri_esercizio(etich_q), df_v_q)
             riga_q = sit_q[sit_q["anagrafica_id"] == aid]
             da_versare = float(riga_q["Da versare (€)"].iloc[0]) if not riga_q.empty else None
@@ -440,7 +442,7 @@ def dividi_incasso(aid, data_ric, num_ric, tipo_causale, importo, pregresso, div
             quota_ric, erog_ric = quote.dividi_versamento(importo, da_versare)
     num_erog = numero_successivo(num_ric) if erog_ric and quota_ric else None
     if erog_ric and not quota_ric:
-        raise ValueError("Questa persona ha già versato tutta la quota dell'esercizio. Se la somma è un'erogazione liberale scegli "
+        raise ValueError("Questa persona ha già versato tutta la quota della stagione. Se la somma è un'erogazione liberale scegli "
                          "la tipologia «Erogazione Liberale»; se è la quota di un'altra persona emetti la ricevuta a suo nome "
                          "(con «Pagato da»); altrimenti togli la spunta sulla divisione automatica.")
     if erog_ric and not num_erog:
@@ -467,10 +469,23 @@ def esercizio_corrente():
     """(inizio, fine, etichetta) dell'esercizio in corso oggi."""
     return esercizio.periodo_esercizio(datetime.date.today(), mese_inizio_esercizio())
 
+def mese_inizio_stagione():
+    """Mese in cui inizia la stagione sportiva (7 = luglio), impostabile nei Parametri."""
+    df = leggi_df("SELECT valore FROM impostazioni WHERE chiave = 'mese_inizio_stagione'")
+    try:
+        return int(df["valore"].iloc[0]) if not df.empty else 7
+    except (TypeError, ValueError):
+        return 7
+
+def stagioni_vicine():
+    """Etichette della stagione precedente, in corso e successiva: quelle tra cui si sceglie la competenza."""
+    mese, corrente = mese_inizio_stagione(), stagione_sportiva()[2]
+    return [stagione.precedente(corrente, mese), corrente, stagione.successiva(corrente, mese)]
+
 def stagione_sportiva(data=None):
-    """(inizio, fine, etichetta) della stagione sportiva (1/7-30/6) che contiene la data (se manca, oggi). Vale per statistiche e disciplina,
-    anche quando la contabilità segue un esercizio diverso."""
-    return esercizio.periodo_esercizio(data or datetime.date.today(), 7)
+    """(inizio, fine, etichetta) della stagione sportiva che contiene la data (se manca, oggi). Vale per quote, previsionale,
+    statistiche e disciplina, anche quando la contabilità segue un esercizio diverso."""
+    return stagione.periodo(data or datetime.date.today(), mese_inizio_stagione())
 
 def saldi_conti_prima_del(data):
     """Saldo (dare - avere) di ogni conto con i movimenti registrati prima della data indicata."""
@@ -497,12 +512,63 @@ def movimenti_costi_ricavi(inizio, fine):
         GROUP BY p.codice, p.tipo
         """, [str(inizio), str(fine)])
 
+def movimenti_stagione(etichetta, fino_a=None):
+    """Dare e avere di ogni conto di costo e di ricavo di competenza della stagione, eventualmente solo fino a una data."""
+    inizio, fine, _ = stagione.periodo_da_etichetta(etichetta, mese_inizio_stagione())
+    return leggi_df(
+        """
+        SELECT p.codice, p.tipo, COALESCE(SUM(r.dare), 0.0) AS dare, COALESCE(SUM(r.avere), 0.0) AS avere
+        FROM righe_prima_nota r
+        JOIN movimenti_prima_nota m ON m.id = r.movimento_id
+        JOIN piano_dei_conti p ON p.id = r.sottoconto_id
+        WHERE p.tipo IN ('RICAVO', 'COSTO') AND m.data_registrazione <= ?
+          AND (m.stagione_competenza = ? OR (COALESCE(m.stagione_competenza, '') = '' AND m.data_registrazione BETWEEN ? AND ?))
+        GROUP BY p.codice, p.tipo
+        """, [str(fino_a or "9999-12-31"), etichetta, str(inizio), str(fine)])
+
+def _documenti_stagione(dove, parametri):
+    return leggi_df(
+        "SELECT m.id, m.data_registrazione, m.causale, m.stagione_competenza, SUM(r.dare) AS importo "
+        "FROM movimenti_prima_nota m JOIN righe_prima_nota r ON r.movimento_id = m.id JOIN piano_dei_conti p ON p.id = r.sottoconto_id "
+        "WHERE p.tipo IN ('RICAVO', 'COSTO') AND " + dove +
+        " GROUP BY m.id, m.data_registrazione, m.causale, m.stagione_competenza ORDER BY m.data_registrazione, m.id", parametri)
+
+def _due_mesi_prima(inizio):
+    mese, anno = inizio.month - 2, inizio.year
+    return inizio.replace(year=anno - 1, month=mese + 12) if mese < 1 else inizio.replace(month=mese)
+
+def documenti_da_confermare(etichetta):
+    """Costi e ricavi dei due mesi prima dell'inizio stagione senza competenza scelta: potrebbero riguardare la stagione nuova."""
+    inizio = stagione.periodo_da_etichetta(etichetta, mese_inizio_stagione())[0]
+    return _documenti_stagione("COALESCE(m.stagione_competenza, '') = '' AND m.data_registrazione >= ? AND m.data_registrazione < ?",
+                               [str(_due_mesi_prima(inizio)), str(inizio)])
+
+def documenti_della_stagione(etichetta):
+    inizio, fine, _ = stagione.periodo_da_etichetta(etichetta, mese_inizio_stagione())
+    return _documenti_stagione("(m.stagione_competenza = ? OR m.data_registrazione BETWEEN ? AND ?)", [etichetta, str(inizio), str(fine)])
+
+def salva_competenza(w_conn, scelte):
+    """Scrive la stagione di competenza di movimenti di prima nota ({id: etichetta o None}) e delle ricevute collegate."""
+    for mov_id, etichetta in scelte.items():
+        riga = w_conn.execute("SELECT numero_documento, data_registrazione FROM movimenti_prima_nota WHERE id = ?", [int(mov_id)]).fetchone()
+        w_conn.execute("UPDATE movimenti_prima_nota SET stagione_competenza = ? WHERE id = ?", [etichetta, int(mov_id)])
+        if riga:
+            w_conn.execute("UPDATE ricevute_istituzionali SET stagione_competenza = ? WHERE numero_ricevuta = ? AND data_emissione = ?",
+                           [etichetta, riga[0], riga[1]])
+
+def previsionale_salvato(etichetta):
+    """{conto: (totale, entro)} del previsionale di una stagione."""
+    df = leggi_df("SELECT codice_conto, totale, entro FROM preventivi_stagione WHERE stagione = ?", [etichetta])
+    return {r.codice_conto: (float(r.totale), float(r.entro)) for r in df.itertuples()}
+
 def parametri_esercizio(etichetta):
     """Costi e quote impostati per l'esercizio (vuoto se non ancora impostati)."""
     return leggi_df("SELECT voce, categoria, costo_societa, quota_richiesta FROM parametri_stagione WHERE esercizio = ?", [etichetta])
 
-def dati_quote(inizio, fine):
-    """Tesserati attivi con i dati per calcolare la quota, e quanto ha versato ognuno nell'esercizio (escluse le quote pregresse)."""
+def dati_quote(etichetta):
+    """Tesserati attivi con i dati per calcolare la quota, e quanto ha versato ognuno per la stagione `etichetta`
+    (ricevute con quella competenza o, se non indicata, emesse in quei mesi; escluse le quote pregresse e le erogazioni)."""
+    inizio, fine, _ = stagione.periodo_da_etichetta(etichetta, mese_inizio_stagione())
     df_tess = leggi_df(
         """
         SELECT a.id AS anagrafica_id, a.denominazione, t.categoria, t.tipo_tessera, t.gioca, t.numero_scheda_attivita,
@@ -513,26 +579,34 @@ def dati_quote(inizio, fine):
         """)
     df_vers = leggi_df(
         "SELECT anagrafica_id, SUM(importo) AS versato FROM ricevute_istituzionali "
-        "WHERE credito_pregresso = 0 AND data_emissione BETWEEN ? AND ? AND " + SQL_NON_EROGAZIONE + " GROUP BY anagrafica_id",
-        [str(inizio), str(fine)])
+        "WHERE credito_pregresso = 0 AND (stagione_competenza = ? OR (COALESCE(stagione_competenza, '') = '' AND data_emissione BETWEEN ? AND ?)) "
+        "AND " + SQL_NON_EROGAZIONE + " GROUP BY anagrafica_id",
+        [etichetta, str(inizio), str(fine)])
     return df_tess, df_vers
 
 def crediti_residui(etichetta, inizio, fine, tipo):
     """Crediti ancora da incassare a fine esercizio, persona per persona (tipo SOCIO) o sponsor per sponsor (tipo SPONSOR).
 
-    SOCIO: crediti di apertura meno le ricevute che incassano quote pregresse.
+    SOCIO: crediti dell'ultima apertura registrata più gli arretrati delle stagioni chiuse da allora, meno le ricevute che
+    incassano quote pregresse: così un credito resta visibile anche negli anni senza scrittura di apertura.
     SPONSOR: crediti di apertura più fatture dell'esercizio meno incassi dell'esercizio.
     """
     if tipo == "SOCIO":
+        base = leggi_df("SELECT MAX(esercizio) AS es FROM (SELECT esercizio FROM aperture_esercizio UNION SELECT esercizio FROM crediti_apertura) "
+                        "WHERE esercizio <= ?", [etichetta])["es"].iloc[0]
+        dal = str(stagione.periodo_da_etichetta(base, mese_inizio_esercizio())[0]) if isinstance(base, str) else "0000-01-01"
         sql = """
             SELECT a.id AS anagrafica_id, a.denominazione,
-                   COALESCE((SELECT SUM(importo) FROM crediti_apertura c WHERE c.anagrafica_id = a.id AND c.tipo = 'SOCIO' AND c.esercizio = ?), 0) AS iniziale,
-                   0.0 AS addebitato,
+                   COALESCE((SELECT SUM(importo) FROM crediti_apertura c WHERE c.anagrafica_id = a.id AND c.tipo = 'SOCIO' AND c.esercizio = ?), 0)
+                 + COALESCE((SELECT SUM(importo) FROM arretrati_stagione s WHERE s.anagrafica_id = a.id AND s.data_chiusura >= ? AND s.data_chiusura < ?), 0)
+                 - COALESCE((SELECT SUM(importo) FROM ricevute_istituzionali r WHERE r.anagrafica_id = a.id AND r.credito_pregresso = 1
+                             AND r.data_emissione >= ? AND r.data_emissione < ?), 0) AS iniziale,
+                   COALESCE((SELECT SUM(importo) FROM arretrati_stagione s WHERE s.anagrafica_id = a.id AND s.data_chiusura BETWEEN ? AND ?), 0) AS addebitato,
                    COALESCE((SELECT SUM(importo) FROM ricevute_istituzionali r WHERE r.anagrafica_id = a.id AND r.credito_pregresso = 1
                              AND r.data_emissione BETWEEN ? AND ?), 0) AS incassato
             FROM anagrafiche a
             """
-        params = [etichetta, str(inizio), str(fine)]
+        params = [base if isinstance(base, str) else "", dal, str(inizio), dal, str(inizio), str(inizio), str(fine), str(inizio), str(fine)]
     else:
         sql = """
             SELECT a.id AS anagrafica_id, a.denominazione,
@@ -548,6 +622,22 @@ def crediti_residui(etichetta, inizio, fine, tipo):
     df["residuo"] = (df["iniziale"] + df["addebitato"] - df["incassato"]).round(2)
     return df[(df["iniziale"] != 0) | (df["addebitato"] != 0) | (df["incassato"] != 0)].sort_values("denominazione").reset_index(drop=True)
 
+
+def stagione_chiusa(etichetta):
+    """True se per quella stagione sono già stati salvati gli arretrati."""
+    return int(leggi_df("SELECT COUNT(*) AS n FROM arretrati_stagione WHERE stagione = ?", [etichetta])["n"].iloc[0]) > 0
+
+def chiudi_quote_stagione(w_conn, etichetta, righe, data):
+    """Salva chi deve ancora la quota della stagione: righe = [(anagrafica_id, da versare)]. Si può ripetere: gli arretrati
+    della stagione vengono riscritti, conservando la data della prima chiusura. Restituisce quante persone restano."""
+    prima = {int(r[0]): r[1] for r in w_conn.execute(
+        "SELECT anagrafica_id, data_chiusura FROM arretrati_stagione WHERE stagione = ?", [etichetta]).fetchall()}
+    w_conn.execute("DELETE FROM arretrati_stagione WHERE stagione = ?", [etichetta])
+    da_salvare = [(int(a), round(float(i), 2)) for a, i in righe if round(float(i), 2) > 0]
+    for aid, importo in da_salvare:
+        w_conn.execute("INSERT INTO arretrati_stagione (stagione, anagrafica_id, importo, data_chiusura) VALUES (?, ?, ?, ?)",
+                       [etichetta, aid, importo, prima.get(aid, str(data))])
+    return len(da_salvare)
 
 def scegli_qualifica(contenitore, campo, attuale=None, vuoto="—", **opzioni):
     """Menu di una qualifica (carica, ruolo in campo, ruolo nello staff). Restituisce None se non scelta."""
@@ -625,10 +715,21 @@ def pulsante_condividi(file_pdf, testo, chiave):
 }})();
 </script>""", unsafe_allow_javascript=True)
 
+def dove_si_cambia(cosa="il testo del messaggio", pagina="modelli-messaggi", nome="Modelli messaggi"):
+    """Indicazione, nei punti d'uso, di dove si modifica un'impostazione (solo per chi può arrivarci)."""
+    if not utenti.pagina_permessa(utente_corrente()["ruolo"], pagina):
+        return
+    st.caption(f"Per cambiare {cosa}: Impostazioni → {nome}.")
+    if pagina in pagine_menu():
+        st.page_link(pagine_menu()[pagina], label=f"Apri {nome}", icon="✏️")
+
+
 def azioni_ricevute(ricevute, nome, telefono, email, chiave):
     """PDF delle ricevute e messaggio pronto per WhatsApp o email (ricevute = [(id, numero, causale, importo), ...])."""
     societa = dati_societa()
-    testo = solleciti.testo_ricevuta(nome, [(n, c, i) for _, n, c, i in ricevute], societa.get("denominazione") or NOME_SOCIETA)
+    testo = solleciti.testo_ricevuta(nome, [(n, c, i) for _, n, c, i in ricevute], societa.get("denominazione") or NOME_SOCIETA,
+                                     leggi_impostazione("testo_ricevuta", ""))
+    dove_si_cambia()
     pulsante_condividi([(f"ricevuta_{str(numero).replace('/', '-')}.pdf", pdf_ricevuta(rid, tuple(sorted(societa.items()))))
                         for rid, numero, _, _ in ricevute], testo, chiave)
     for rid, numero, _, _ in ricevute:

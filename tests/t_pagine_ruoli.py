@@ -15,7 +15,8 @@ PAGINE = {"dashboard": "pagina_dashboard", "tesseramento": "pagina_tesseramento"
           "convocazioni": "pagina_squadra", "ricevute": "pagina_ricevute", "sponsor": "pagina_sponsor", "spese": "pagina_spese",
           "collaboratori": "pagina_lavoro_sportivo", "prima-nota": "pagina_prima_nota",
           "preventivo": "pagina_preventivo", "parametri": "pagina_parametri", "piano-dei-conti": "pagina_piano_conti",
-          "backup": "pagina_backup", "utenti": "pagina_utenti"}
+          "backup": "pagina_backup", "utenti": "pagina_utenti",
+          "impostazioni": "pagina_impostazioni", "modelli-messaggi": "pagina_messaggi"}
 c = db()
 squadra = c.execute("SELECT categoria FROM tesserati_calcio WHERE categoria IS NOT NULL LIMIT 1").fetchone()[0]
 for i, ruolo in enumerate(utenti.RUOLI, 1):

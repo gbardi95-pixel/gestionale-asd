@@ -6,15 +6,15 @@ c = db()
 aid = c.execute("INSERT INTO anagrafiche (tipo, denominazione, codice_fiscale) VALUES ('SOCIO_CALCIATORE', 'Rossi Luca', 'RSSLCU12A01H501X')").lastrowid
 c.execute("INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, categoria) VALUES (?, 'T1', 'JUNIORES')", [aid])
 c.commit()
-at = nuovo(f, "pagina_ricevute")
-print("expander:", [e.label for e in at.expander][:2])
-# dati associazione
+# dati associazione (ora in Impostazioni generali)
+at = nuovo(f, "pagina_impostazioni")
 [x for x in at.text_input if x.label.startswith("Sede legale")][0].set_value("Via Roma 1, 00100 Città (XX)")
 [x for x in at.text_input if x.label == "Codice fiscale"][0].set_value("91000000000")
 [x for x in at.text_input if x.label.startswith("Attività sportiva")][0].set_value("Calcio")
 bottone(at, "💾 Salva i dati dell'associazione").click().run()
 assert not at.exception, at.exception
 print("impostazioni:", c.execute("SELECT chiave, valore FROM impostazioni WHERE chiave LIKE 'societa_%' ORDER BY chiave").fetchall())
+at = nuovo(f, "pagina_ricevute")
 # ricevuta pagata dal genitore
 campo(at.selectbox, "Socio").set_value(campo(at.selectbox, "Socio").options[0])
 campo(at.number_input, "Importo Incassato").set_value(150.0)

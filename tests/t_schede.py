@@ -15,6 +15,8 @@ elenchi = elenchi_schede()  # da app.py e dai file delle pagine
 # (pagina, nome elenco, chiave, impostazioni di sessione)
 PAGINE = [("pagina_soci", "schede_soci", "soci_scheda", {}),
           ("pagina_parametri", "schede_tariffe", "tariffe_scheda", {}),
+          ("pagina_impostazioni", "schede_impostazioni", "impostazioni_scheda", {}),
+          ("pagina_messaggi", "schede_messaggi", "messaggi_scheda", {}),
           ("pagina_distinte", "schede_distinte", "distinte_scheda", {}),
           ("pagina_lavoro_sportivo", "schede_collab", "collab_scheda", {}),
           ("pagina_prima_nota", "schede_pn_mese", "pn_mese_scheda", {"pn_sezione": "mese"}),

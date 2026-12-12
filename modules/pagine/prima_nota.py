@@ -5,7 +5,7 @@ import datetime
 import pandas as pd
 import streamlit as st
 from modules import esercizio, estratti, f24, preventivo, rendiconto_pdf, solleciti, utenti
-from modules.pagine.comune import (utente_corrente, etichetta_utente, pagina_corrente, db_write, leggi_df, get_conto_id, valore_pulito,
+from modules.pagine.comune import (dove_si_cambia, utente_corrente, etichetta_utente, pagina_corrente, db_write, leggi_df, get_conto_id, valore_pulito,
     post_journal, mese_inizio_esercizio, esercizio_corrente, saldi_conti_prima_del, movimenti_costi_ricavi, crediti_residui,
     ripristina_scelta, puo_salvare, scheda_attiva, CONTI_PAGAMENTO_SPESE, registra_pagamento_spesa)
 
@@ -443,23 +443,8 @@ def pagina_prima_nota():
         if scheda_pn_anno == schede_pn_anno[1]:
             st.markdown("### 📂 Esercizio sociale e apertura dei conti")
             mese_ini = mese_inizio_esercizio()
-            if puo_salvare():
-                c_es1, c_es2 = st.columns([2, 1])
-                nuovo_mese = c_es1.selectbox(
-                    "L'esercizio sociale inizia a", esercizio.MESI, index=mese_ini - 1,
-                    help="Gennaio = anno solare (1/1-31/12). Luglio = stagione sportiva (1/7-30/6).")
-                if esercizio.MESI.index(nuovo_mese) + 1 != mese_ini and leggi_df("SELECT COUNT(*) AS n FROM aperture_esercizio")["n"].iloc[0]:
-                    st.warning("Ci sono aperture già registrate: se cambi l'inizio dell'esercizio vanno eliminate e rifatte per i nuovi periodi.")
-                if esercizio.MESI.index(nuovo_mese) + 1 != mese_ini and c_es2.button("💾 Salva inizio esercizio"):
-                    with db_write() as w_conn:
-                        w_conn.execute(
-                            "INSERT INTO impostazioni (chiave, valore) VALUES ('mese_inizio_esercizio', ?) "
-                            "ON CONFLICT(chiave) DO UPDATE SET valore = excluded.valore",
-                            [str(esercizio.MESI.index(nuovo_mese) + 1)])
-                    st.session_state["flash"] = f"Esercizio sociale impostato con inizio a {nuovo_mese}."
-                    st.rerun()
-            else:
-                st.caption(f"L'esercizio sociale inizia a {esercizio.MESI[mese_ini - 1].lower()}.")
+            st.caption(f"L'esercizio sociale inizia a {esercizio.MESI[mese_ini - 1].lower()}.")
+            dove_si_cambia("l'inizio dell'esercizio", "impostazioni", "Impostazioni generali")
 
             # Esercizi selezionabili: il precedente, quello in corso, il successivo e quelli già aperti
             oggi = datetime.date.today()

@@ -1,4 +1,5 @@
 """Convocazioni per le partite e presenze agli allenamenti: testo della convocazione e statistiche di presenza."""
+import re
 import pandas as pd
 
 
@@ -18,29 +19,41 @@ def motivo_certificato(scadenza, idoneita, giorno):
     return ""
 
 
-def testo_convocazione(evento, convocati, societa=""):
+TESTO_CONVOCAZIONE = (
+    "⚽ CONVOCAZIONE - {societa}\nPartita del {data} ore {ora} contro {avversario}\n📍 Campo: {campo}\n"
+    "🕐 Ritrovo: {ritrovo}\n\nConvocati ({numero}):\n{convocati}\n\n{note}"
+)
+SEGNAPOSTO_CONVOCAZIONE = {
+    "{societa}": "nome della società", "{data}": "data della partita", "{ora}": "ora", "{avversario}": "avversario",
+    "{campo}": "campo di gioco", "{ritrovo}": "ora e luogo del ritrovo", "{numero}": "quanti sono i convocati",
+    "{convocati}": "elenco dei convocati", "{note}": "note della convocazione",
+}
+
+
+def testo_convocazione(evento, convocati, societa="", modello=None):
     """Messaggio da incollare nel gruppo WhatsApp della squadra.
 
     evento: dict con data (AAAA-MM-GG), ora, avversario, luogo, ritrovo_ora, ritrovo_luogo, note.
-    convocati: elenco di nomi.
+    convocati: elenco di nomi. Un dato mancante fa sparire la riga che non ne ha altri.
     """
-    righe = [f"⚽ CONVOCAZIONE{(' - ' + societa) if societa else ''}"]
-    partita = f"Partita del {_data_it(evento['data'])}"
-    if evento.get("ora"):
-        partita += f" ore {evento['ora']}"
-    if evento.get("avversario"):
-        partita += f" contro {evento['avversario']}"
-    righe.append(partita)
-    if evento.get("luogo"):
-        righe.append(f"📍 Campo: {evento['luogo']}")
-    if evento.get("ritrovo_ora") or evento.get("ritrovo_luogo"):
-        righe.append("🕐 Ritrovo: " + " – ".join(x for x in (evento.get("ritrovo_ora"), evento.get("ritrovo_luogo")) if x))
-    righe.append("")
-    righe.append(f"Convocati ({len(convocati)}):")
-    righe += [f"{i}. {nome}" for i, nome in enumerate(sorted(convocati), start=1)]
-    if evento.get("note"):
-        righe += ["", str(evento["note"])]
-    return "\n".join(righe)
+    valori = {
+        "societa": societa, "data": _data_it(evento["data"]), "ora": evento.get("ora"), "avversario": evento.get("avversario"),
+        "campo": evento.get("luogo"), "ritrovo": " – ".join(x for x in (evento.get("ritrovo_ora"), evento.get("ritrovo_luogo")) if x),
+        "numero": len(convocati), "convocati": "\n".join(f"{i}. {nome}" for i, nome in enumerate(sorted(convocati), start=1)),
+        "note": evento.get("note"),
+    }
+    valori = {k: str(v) if v else "" for k, v in valori.items()}
+    righe = []
+    for riga in (modello or TESTO_CONVOCAZIONE).replace("\r", "").split("\n"):
+        presenti = [k for k in re.findall(r"\{(\w+)\}", riga) if k in valori]
+        if presenti and not any(valori[k] for k in presenti) and "CONVOCAZIONE" not in riga:
+            continue
+        # il pezzo di frase legato a un dato che manca (« ore », « contro », « - ») va via con lui
+        for k, prima in (("societa", " - "), ("ora", " ore "), ("avversario", " contro ")):
+            if not valori[k]:
+                riga = riga.replace(prima + "{" + k + "}", "")
+        righe.append(re.sub(r"\{(\w+)\}", lambda m: valori.get(m.group(1), m.group(0)), riga))
+    return "\n".join(righe).rstrip()
 
 
 def statistiche(df_presenze):

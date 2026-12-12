@@ -5,7 +5,7 @@ import datetime
 import pandas as pd
 import streamlit as st
 from modules import f24, qualifiche, quote, scadenze, solleciti, utenti
-from modules.pagine.comune import (utente_corrente, pagine_menu, CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, valore_pulito,
+from modules.pagine.comune import (dove_si_cambia, utente_corrente, pagine_menu, CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, valore_pulito,
     leggi_impostazione, salva_impostazioni, SQL_NON_EROGAZIONE, esercizio_corrente, stagione_sportiva, saldi_conti_prima_del,
     parametri_esercizio, dati_quote, puo_salvare, situazione_disciplinare)
 
@@ -232,8 +232,9 @@ def pagina_dashboard():
                         + (f" contro {r_sc['avversario']}" if r_sc["avversario"] else "") + " senza convocazione"))
     # In alto le cifre principali (riquadri che sul telefono vanno a capo), poi la soglia 398, le cose da fare e le scadenze
     ini_dash, fin_dash, etich_dash = esercizio_corrente()
-    df_tess_dash, df_vers_dash = dati_quote(ini_dash, fin_dash)
-    da_incassare_dash = quote.situazione_quote(df_tess_dash, parametri_esercizio(etich_dash), df_vers_dash)["Da versare (€)"].clip(lower=0).sum()
+    etich_stag_dash = stagione_sportiva()[2]
+    df_tess_dash, df_vers_dash = dati_quote(etich_stag_dash)
+    da_incassare_dash = quote.situazione_quote(df_tess_dash, parametri_esercizio(etich_stag_dash), df_vers_dash)["Da versare (€)"].clip(lower=0).sum()
     cifre = []
     if con_persone:
         cifre.append(("Anagrafiche attive", int(num_tesserati), f"{int(num_giocatori)} giocano"))
@@ -315,19 +316,10 @@ def pagina_dashboard():
             tabella(elenco_cert, width="stretch", hide_index=True)
         with st.expander(f"📣 Avvisi da inviare ({len(df_cert_alert)}): messaggio pronto per WhatsApp o email"):
             modello_cert = leggi_impostazione("testo_avviso_certificato", solleciti.TESTO_CERTIFICATO)
-            if puo_salvare():
-                with st.form("form_testo_certificato"):
-                    nuovo_modello_cert = st.text_area("Testo del messaggio", value=modello_cert, height=100)
-                    st.caption("Parole tra graffe sostituite in automatico: " +
-                               "; ".join(f"{k} = {v}" for k, v in solleciti.SEGNAPOSTO_CERTIFICATO.items()))
-                    if st.form_submit_button("💾 Salva il testo"):
-                        with db_write() as w_conn:
-                            salva_impostazioni(w_conn, {"testo_avviso_certificato": nuovo_modello_cert.strip() or solleciti.TESTO_CERTIFICATO})
-                        st.session_state["flash"] = "Testo degli avvisi sui certificati salvato."
-                        st.rerun()
+            dove_si_cambia()
             for _, r in df_cert_alert.iterrows():
                 scad_r = r["Scadenza"] if pd.notna(r["Scadenza"]) and r["Scadenza"] else ""
-                testo_cert = solleciti.componi_certificato(modello_cert, r["Tesserato"], scad_r, today, comune.NOME_SOCIETA)
+                testo_cert = solleciti.componi_certificato(modello_cert or solleciti.TESTO_CERTIFICATO, r["Tesserato"], scad_r, today, comune.NOME_SOCIETA)
                 with st.container(border=True):
                     st.markdown(f"**{r['Tesserato']}** – {solleciti.situazione_certificato(scad_r, today)}")
                     st.code(testo_cert, language=None, wrap_lines=True)

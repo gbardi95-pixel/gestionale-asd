@@ -42,14 +42,14 @@ def confronto(df_conti, previsto, realizzato):
             continue
         righe.append({
             "Tipo": "Entrata" if c.tipo == "RICAVO" else "Uscita",
-            "Conto": c.codice,
+            "Codice conto": c.codice,
             "Voce": c.nome,
             "Preventivo (€)": round(prev, 2),
-            "Consuntivo (€)": round(cons, 2),
-            "Differenza (€)": round(cons - prev, 2),
-            "Realizzato (%)": round(cons / prev * 100, 1) if prev else None,
+            "Realizzato (€)": round(cons, 2),
+            "Rispetto al preventivo (€)": round(cons - prev, 2),
+            "% del preventivo raggiunta": round(cons / prev * 100, 1) if prev else None,
         })
-    return pd.DataFrame(righe, columns=["Tipo", "Conto", "Voce", "Preventivo (€)", "Consuntivo (€)", "Differenza (€)", "Realizzato (%)"])
+    return pd.DataFrame(righe, columns=["Tipo", "Codice conto", "Voce", "Preventivo (€)", "Realizzato (€)", "Rispetto al preventivo (€)", "% del preventivo raggiunta"])
 
 
 def totali(df_confronto):
@@ -59,4 +59,30 @@ def totali(df_confronto):
     e = df_confronto[df_confronto["Tipo"] == "Entrata"]
     u = df_confronto[df_confronto["Tipo"] == "Uscita"]
     return (float(e["Preventivo (€)"].sum()), float(u["Preventivo (€)"].sum()),
-            float(e["Consuntivo (€)"].sum()), float(u["Consuntivo (€)"].sum()))
+            float(e["Realizzato (€)"].sum()), float(u["Realizzato (€)"].sum()))
+
+
+CONTO_SPONSOR = "50.02.001"
+
+
+def errori_previsionale(valori):
+    """Conti in cui la parte «entro fine esercizio» supera il totale di stagione. valori: {conto: (totale, entro)}."""
+    return [c for c, (totale, entro) in valori.items() if float(entro) > float(totale) + 0.005]
+
+
+def cassa_esercizio(precedente, corrente):
+    """Preventivo di cassa dell'esercizio: «dopo» della stagione precedente + «entro» di quella che inizia.
+    precedente, corrente: {conto: (totale, entro)} oppure None se la stagione non è stata preventivata."""
+    cassa = {}
+    for conto, (totale, entro) in (precedente or {}).items():
+        cassa[conto] = cassa.get(conto, 0.0) + float(totale) - float(entro)
+    for conto, (_, entro) in (corrente or {}).items():
+        cassa[conto] = cassa.get(conto, 0.0) + float(entro)
+    return {c: round(v, 2) for c, v in cassa.items() if round(v, 2)}
+
+
+def da_trovare_sponsor(previsto, tipi):
+    """Uscite previste meno entrate previste diverse dalle sponsorizzazioni. previsto: {conto: importo}; tipi: {conto: COSTO/RICAVO}."""
+    uscite = sum(float(v) for c, v in previsto.items() if tipi.get(c) == "COSTO")
+    altre = sum(float(v) for c, v in previsto.items() if tipi.get(c) == "RICAVO" and c != CONTO_SPONSOR)
+    return round(uscite - altre, 2)

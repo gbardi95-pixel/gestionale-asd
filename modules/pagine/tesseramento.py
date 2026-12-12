@@ -4,7 +4,8 @@ import pandas as pd
 import streamlit as st
 from modules import esercizio, incarichi, quote, solleciti
 from modules.pagine.comune import (ETICHETTE_SQUADRE, db_write, leggi_df, prossimo_numero, CAUSALE_EROGAZIONE, emetti_ricevuta,
-    dividi_incasso, mese_inizio_esercizio, parametri_esercizio, dati_quote, scegli_qualifica, avviso_presidente, azioni_ricevute, PAGAMENTI)
+    dividi_incasso, mese_inizio_esercizio, parametri_esercizio, dati_quote, scegli_qualifica, avviso_presidente, azioni_ricevute, PAGAMENTI,
+    stagione_sportiva, stagioni_vicine)
 
 # ---------------------------------------------------------
 # 3-bis. NUOVO TESSERAMENTO (pensato per il telefono: una colonna, solo i dati che servono al campo)
@@ -28,7 +29,7 @@ def pagina_tesseramento():
 
     k = f"tess{st.session_state.get('tess_n', 0)}_"  # chiavi nuove a ogni tesseramento: i campi ripartono vuoti
     oggi = datetime.date.today()
-    ini_t, fin_t, etich_t = esercizio.periodo_esercizio(oggi, mese_inizio_esercizio())
+    etich_t = stagione_sportiva(oggi)[2]
     parametri_t = parametri_esercizio(etich_t)
     nuova = st.segmented_control("Persona", ["Nuova", "Già in anagrafica"], default="Nuova", key=k + "chi",
                                  label_visibility="collapsed") != "Già in anagrafica"
@@ -75,7 +76,7 @@ def pagina_tesseramento():
         testo_o_vuoto = lambda v: "" if v is None or pd.isna(v) else str(v)
         telefono = st.text_input("Telefono (per WhatsApp)", value=testo_o_vuoto(pers["telefono"]), key=k + "tel")
         email = st.text_input("Email", value=testo_o_vuoto(pers["email"]), key=k + "email")
-        df_t, df_v = dati_quote(ini_t, fin_t)
+        df_t, df_v = dati_quote(etich_t)
         sit = quote.situazione_quote(df_t, parametri_t, df_v)
         riga = sit[sit["anagrafica_id"] == aid]
         da_versare = float(riga["Da versare (€)"].iloc[0]) if not riga.empty else None
@@ -86,7 +87,7 @@ def pagina_tesseramento():
 
     st.markdown("**💶 Quota**")
     incassa = st.toggle("Incassa ora la quota ed emetti la ricevuta", value=True, key=k + "incassa")
-    importo = pagamento = None
+    importo = pagamento = competenza = None
     versante_nome = versante_cf = ""
     if incassa:
         if da_versare is not None:
@@ -95,6 +96,7 @@ def pagina_tesseramento():
         importo = st.number_input("Importo incassato (€)", min_value=0.0, step=5.0, value=max(float(da_versare or 0), 0.0),
                                   key=f"{k}imp_{da_versare}")
         pagamento = st.segmented_control("Pagamento", list(PAGAMENTI), format_func=PAGAMENTI.get, key=k + "pag")
+        competenza = st.selectbox("Stagione di competenza", stagioni_vicine(), index=1, key=k + "stag")
         if pagamento == "CONTANTI":
             st.caption("Per la detrazione delle spese sportive dei ragazzi serve un pagamento tracciabile (non contanti).")
         with st.expander("Paga un genitore o un'altra persona"):
@@ -125,7 +127,8 @@ def pagina_tesseramento():
     num_ric = f"{prossimo_numero('ricevute_istituzionali', 'numero_ricevuta', 'data_emissione', str(oggi.year))}/{oggi.year}"
     avviso_pres = ""
     try:
-        quota_ric, erog_ric, num_erog = (dividi_incasso(aid, oggi, num_ric, causale, importo, False, not parametri_t.empty, da_versare)
+        quota_ric, erog_ric, num_erog = (dividi_incasso(aid, oggi, num_ric, causale, importo, False, not parametri_t.empty, da_versare,
+                                                       competenza=competenza)
                                          if incassa else (0.0, 0.0, None))
         ricevute = []
         with db_write() as w_conn:
@@ -149,11 +152,11 @@ def pagina_tesseramento():
                 w_conn.execute("UPDATE anagrafiche SET telefono = ?, email = ? WHERE id = ?",
                                [telefono.strip() or None, email.strip() or None, int(aid)])
             if quota_ric:
-                rid = emetti_ricevuta(w_conn, num_ric, oggi, aid, causale, dettaglio, quota_ric, pagamento, False, versante_nome, versante_cf, nome)
+                rid = emetti_ricevuta(w_conn, num_ric, oggi, aid, causale, dettaglio, quota_ric, pagamento, False, versante_nome, versante_cf, nome, competenza=competenza)
                 ricevute.append((rid, num_ric, causale, quota_ric))
             if num_erog:
                 rid = emetti_ricevuta(w_conn, num_erog, oggi, aid, CAUSALE_EROGAZIONE, dettaglio, erog_ric, pagamento, False,
-                                      versante_nome, versante_cf, nome)
+                                      versante_nome, versante_cf, nome, competenza=competenza)
                 ricevute.append((rid, num_erog, CAUSALE_EROGAZIONE, erog_ric))
     except Exception as ex_t:
         st.error(f"Non salvato: {ex_t}")
