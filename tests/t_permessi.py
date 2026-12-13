@@ -68,6 +68,24 @@ assert utenti.sospeso(c, ex)
 assert not utenti.sospeso(c, utente("libero", "SEGRETERIA"))                  # non ancora abbinato
 assert not utenti.sospeso(c, utente("rev", "CONSULTAZIONE", ugo, revisore=1))
 assert utenti.sospeso(c, utente("sparito", "SEGRETERIA", 99999))              # scheda cancellata
+
+
+# 3b. Il database è remoto e ogni lettura costa: gli stati di tutti gli utenti si leggono in una volta sola
+class Contatore:
+    letture = 0
+
+    def execute(self, *a):
+        Contatore.letture += 1
+        return c.execute(*a)
+
+
+tutti = [r[0] for r in c.execute("SELECT id FROM utenti").fetchall()]
+attesi = {i for i in tutti if utenti.sospeso(c, i)}
+assert utenti.sospesi(Contatore()) == attesi and Contatore.letture == 1, Contatore.letture
+Contatore.letture = 0
+utenti.sospeso(Contatore(), capo)
+assert Contatore.letture == 1, Contatore.letture
+print("letture OK")
 assert utenti.verifica_accesso(c, "ex", "sbagliata")[1] == "Nome utente o password errati."
 esito, errore = utenti.verifica_accesso(c, "ex", "Passw0rd!")
 assert esito is None and "soci" in errore, errore

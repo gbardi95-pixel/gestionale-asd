@@ -58,15 +58,11 @@ def pagina_utenti():
         try:
             df_ut = pd.read_sql_query("SELECT id, nome_utente, nome, ruolo, squadre, attivo, ultimo_accesso, bloccato_fino, revisore, anagrafica_id FROM utenti "
                                       "ORDER BY attivo DESC, nome", conn_ut)
+            soci = utenti.soci(conn_ut)
+            sospesi = utenti.sospesi(conn_ut)
         finally:
             conn_ut.close()
         df_ut["ruolo"] = [utenti.ruolo_letto(r, v) for r, v in zip(df_ut["ruolo"], df_ut["revisore"])]
-        conn_so = get_ro_conn()
-        try:
-            soci = utenti.soci(conn_so)
-            sospesi = {int(i) for i in df_ut["id"] if utenti.sospeso(conn_so, i)}
-        finally:
-            conn_so.close()
         nomi_soci = {int(a): nome + (f" ({cf})" if cf else "") for a, nome, cf in soci}
         abbinati = {int(r.id): None if pd.isna(r.anagrafica_id) else int(r.anagrafica_id) for r in df_ut.itertuples()}
         if df_ut.empty:

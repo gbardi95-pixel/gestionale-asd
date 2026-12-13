@@ -39,7 +39,7 @@ _ricarica_moduli_cambiati()  # deve stare prima degli import da modules
 from modules import utenti
 from modules.db import init_db, usa_turso, versione_schema_db
 from modules.pagine import comune
-from modules.pagine.comune import (ACCESSO_GENERALE, utente_corrente, scrivi_accesso, _cambia_password, sincronizza_letture, leggi_df, get_ro_conn,
+from modules.pagine.comune import (ACCESSO_GENERALE, utente_corrente, scrivi_accesso, _cambia_password, sincronizza_letture, leggi_df,
     leggi_impostazione, GIORNI_PROMEMORIA_BACKUP)
 from modules.pagine.account import pagina_account
 from modules.pagine.utenti import pagina_utenti
@@ -238,13 +238,9 @@ def _verifica_accesso():
         # Ruolo, squadre e disattivazione decisi dall'amministratore valgono subito, anche a chi è già dentro
         df_ut = leggi_df("SELECT nome, ruolo, squadre, attivo, revisore FROM utenti WHERE id = ?", [utente["id"]])
         fuori = df_ut.empty or not int(df_ut["attivo"].iloc[0])
-        non_socio = False
-        if not fuori:
-            conn_socio = get_ro_conn()
-            try:
-                non_socio = utenti.sospeso(conn_socio, utente["id"])
-            finally:
-                conn_socio.close()
+        # Lettura tenuta in memoria: questo controllo gira a ogni clic
+        non_socio = not fuori and utente["id"] in utenti.sospesi_da(
+            leggi_df(utenti.SQL_STATO, utenti.parametri_stato()).itertuples(index=False, name=None))
         if fuori or non_socio:
             for chiave in ("autenticato", "utente"):
                 st.session_state.pop(chiave, None)

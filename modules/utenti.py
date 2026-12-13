@@ -131,26 +131,44 @@ def soci(conn, oggi=None):
         f"WHERE {_SQL_SOCIO} ORDER BY a.denominazione, a.id", [oggi]).fetchall()]
 
 
-def _senza_requisito(conn, utente_id, oggi):
-    """True se l'utente è abbinato a una persona che non è (più) socio; il revisore non deve esserlo."""
-    riga = conn.execute("SELECT anagrafica_id, revisore FROM utenti WHERE id = ?", [int(utente_id)]).fetchone()
-    if riga is None or riga[0] is None or riga[1]:
-        return False
-    return conn.execute("SELECT 1 FROM anagrafiche a JOIN tesserati_calcio t ON t.anagrafica_id = a.id "
-                        f"WHERE a.id = ? AND {_SQL_SOCIO} LIMIT 1", [riga[0], str(oggi or _adesso().date())]).fetchone() is None
+# Una riga per utente: (id, amministratore attivo, abbinato a chi non è socio). Il revisore non deve essere socio.
+# Una sola lettura per tutti: il database è remoto e ogni richiesta costa quasi mezzo secondo.
+SQL_STATO = ("SELECT u.id, CASE WHEN u.ruolo = 'ADMIN' AND u.attivo = 1 THEN 1 ELSE 0 END AS admin, "
+             "CASE WHEN u.anagrafica_id IS NOT NULL AND COALESCE(u.revisore, 0) = 0 AND NOT EXISTS("
+             "SELECT 1 FROM anagrafiche a JOIN tesserati_calcio t ON t.anagrafica_id = a.id "
+             f"WHERE a.id = u.anagrafica_id AND {_SQL_SOCIO}) THEN 1 ELSE 0 END AS senza FROM utenti u")
+
+
+def parametri_stato(oggi=None):
+    return [str(oggi or _adesso().date())]
+
+
+def _unico(righe, utente_id):
+    senza = {int(i): bool(s) for i, admin, s in righe if admin}
+    return utente_id in senza and not any(i != utente_id and not s for i, s in senza.items())
+
+
+def sospesi_da(righe):
+    """Chi non è più socio non entra, salvo l'unico amministratore. righe: il risultato di SQL_STATO."""
+    righe = [tuple(r) for r in righe]
+    return {int(i) for i, _, senza in righe if senza and not _unico(righe, int(i))}
+
+
+def _stato(conn, oggi):
+    return [tuple(r) for r in conn.execute(SQL_STATO, parametri_stato(oggi)).fetchall()]
 
 
 def unico_amministratore(conn, utente_id, oggi=None):
     """True se è un amministratore attivo e nessun altro amministratore attivo potrebbe entrare."""
-    amministratori = [r[0] for r in conn.execute("SELECT id FROM utenti WHERE ruolo = 'ADMIN' AND attivo = 1").fetchall()]
-    if int(utente_id) not in amministratori:
-        return False
-    return not any(a != int(utente_id) and not _senza_requisito(conn, a, oggi) for a in amministratori)
+    return _unico(_stato(conn, oggi), int(utente_id))
+
+
+def sospesi(conn, oggi=None):
+    return sospesi_da(_stato(conn, oggi))
 
 
 def sospeso(conn, utente_id, oggi=None):
-    """Chi non è più socio non entra, salvo l'unico amministratore."""
-    return _senza_requisito(conn, utente_id, oggi) and not unico_amministratore(conn, utente_id, oggi)
+    return int(utente_id) in sospesi(conn, oggi)
 
 
 # ---------------------------------------------------------
