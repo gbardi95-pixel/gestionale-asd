@@ -1,7 +1,21 @@
 """Pagina «Il mio account»."""
 import streamlit as st
-from modules import utenti
-from modules.pagine.comune import (utente_corrente, _cambia_password, get_ro_conn)
+from modules import colori, utenti
+from modules.pagine.comune import (utente_corrente, _cambia_password, get_ro_conn, scrivi_accesso, sincronizza_letture)
+
+def _scelta_colore(utente):
+    scelte = [""] + list(colori.COLORI)
+    attuale = utente.get("colore") if utente.get("colore") in colori.COLORI else ""
+    st.markdown("**🎨 Il tuo colore**")
+    scelta = st.radio("Il tuo colore", scelte, index=scelte.index(attuale), key="colore_scelta", horizontal=True,
+                      format_func=lambda k: colori.COLORI[k][0] if k else "Come l'associazione", label_visibility="collapsed")
+    st.caption("Colora il menu, i pulsanti di conferma e le linguette. Vale solo per te, su tutti i tuoi dispositivi.")
+    if st.button("💾 Salva il colore", disabled=scelta == attuale):
+        # Vale anche per i profili di sola consultazione: è una preferenza, non un dato dell'associazione
+        scrivi_accesso(lambda c: c.execute("UPDATE utenti SET colore = ? WHERE id = ?", [scelta or None, utente["id"]]))
+        sincronizza_letture()
+        st.cache_data.clear()
+        st.rerun()
 
 def pagina_account():
     st.subheader(":material/person: Il mio account")
@@ -13,6 +27,7 @@ def pagina_account():
     st.write(f"**{utente['nome']}** — nome utente `{utente['nome_utente']}` — ruolo: {utenti.RUOLI.get(utente['ruolo'], utente['ruolo'])}")
     if utenti.limita_squadre(utente["ruolo"], utente.get("squadre"), True):
         st.write("Squadre: " + (", ".join(utente["squadre"]) or "nessuna (chiedi all'amministratore di assegnartele)"))
+    _scelta_colore(utente)
     with st.form("cambio_password", clear_on_submit=True):
         st.markdown("**🔑 Cambia la password**")
         attuale = st.text_input("Password attuale", type="password")
