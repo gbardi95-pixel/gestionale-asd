@@ -763,6 +763,8 @@ def init_db(versione_schema=None):
         "ALTER TABLE utenti ADD COLUMN revisore INTEGER NOT NULL DEFAULT 0;",
         # Socio abbinato all'utente (vuoto = non ancora abbinato)
         "ALTER TABLE utenti ADD COLUMN anagrafica_id INTEGER;",
+        # Colore personale dell'interfaccia (vuoto = come l'associazione)
+        "ALTER TABLE utenti ADD COLUMN colore TEXT;",
     ):
         try:
             cursor.execute(alter_sql)

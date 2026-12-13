@@ -36,7 +36,7 @@ def _ricarica_moduli_cambiati():
 
 _ricarica_moduli_cambiati()  # deve stare prima degli import da modules
 
-from modules import utenti
+from modules import colori, utenti
 from modules.db import init_db, usa_turso, versione_schema_db
 from modules.pagine import comune
 from modules.pagine.comune import (ACCESSO_GENERALE, utente_corrente, scrivi_accesso, _cambia_password, sincronizza_letture, leggi_df, get_ro_conn,
@@ -65,7 +65,7 @@ from modules.pagine.squadra import pagina_squadra
 # ---------------------------------------------------------
 # Incrementare a ogni modifica dello schema del DB: forza init_db() (e le migrazioni)
 # anche quando Streamlit Cloud aggiorna il codice senza riavviare il server.
-VERSIONE_SCHEMA_DB = 26
+VERSIONE_SCHEMA_DB = 27
 
 @st.cache_resource(show_spinner="Avvio dell'app…")
 def _setup_database(versione_schema):
@@ -236,7 +236,7 @@ def _verifica_accesso():
     utente = st.session_state.get("utente")
     if utente and ACCESSI_PERSONALI:
         # Ruolo, squadre e disattivazione decisi dall'amministratore valgono subito, anche a chi è già dentro
-        df_ut = leggi_df("SELECT nome, ruolo, squadre, attivo, revisore FROM utenti WHERE id = ?", [utente["id"]])
+        df_ut = leggi_df("SELECT nome, ruolo, squadre, attivo, revisore, colore FROM utenti WHERE id = ?", [utente["id"]])
         fuori = df_ut.empty or not int(df_ut["attivo"].iloc[0])
         non_socio = False
         if not fuori:
@@ -251,7 +251,8 @@ def _verifica_accesso():
             if non_socio:
                 st.session_state["_sospeso"] = True
             st.rerun()
-        utente.update(nome=df_ut["nome"].iloc[0], ruolo=utenti.ruolo_letto(df_ut["ruolo"].iloc[0], df_ut["revisore"].iloc[0]), squadre=utenti.squadre_da_testo(df_ut["squadre"].iloc[0]))
+        utente.update(nome=df_ut["nome"].iloc[0], ruolo=utenti.ruolo_letto(df_ut["ruolo"].iloc[0], df_ut["revisore"].iloc[0]), squadre=utenti.squadre_da_testo(df_ut["squadre"].iloc[0]),
+                      colore=df_ut["colore"].iloc[0])
         if utente.get("cambio_password"):
             st.title(f"⚽ {APP_TITLE}")
             st.subheader(f"Benvenuto, {utente['nome']}")
@@ -366,6 +367,10 @@ _aspetto = comune.leggi_impostazione("aspetto_colori", comune.ASPETTO_PREDEFINIT
 _css_aspetto = comune.CSS_ASPETTO.get(_aspetto, comune.CSS_ASPETTO[comune.ASPETTO_PREDEFINITO])
 if _css_aspetto:
     st.html(f"<style>{_css_aspetto}</style>")
+# Colore scelto dall'utente in «Il mio account»: viene dopo, quindi vince su quello dell'associazione
+_css_mio = colori.css_personale(UTENTE.get("colore"))
+if _css_mio:
+    st.html(f"<style>{_css_mio}</style>")
 pagina = st.navigation(sezioni_menu, expanded=True)
 # Le pagine in modules/pagine trovano qui il menu di questa sessione e il titolo della pagina aperta
 st.session_state["_pagine_menu"] = pagine_menu

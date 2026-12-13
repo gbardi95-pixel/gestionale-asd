@@ -9,7 +9,7 @@ import time
 import pandas as pd
 import streamlit as st
 from contextlib import contextmanager
-from modules import backup, disciplina, esercizio, fattura_xml, incarichi, qualifiche, quote, ricevuta_pdf, solleciti, stagione, utenti
+from modules import backup, colori, disciplina, esercizio, fattura_xml, incarichi, qualifiche, quote, ricevuta_pdf, solleciti, stagione, utenti
 from modules.db import ERRORE_ESERCIZIO_CHIUSO, connessione_replica, get_connection
 
 # Versione dello schema e valori letti dai Secrets: li riscrive app.py a ogni apertura di pagina
@@ -703,7 +703,7 @@ def pulsante_condividi(file_pdf, testo, chiave):
     id_b = re.sub(r"\W", "_", f"condividi_{chiave}")
     st.html(f"""
 <button id="{id_b}" type="button" style="width:100%;padding:0.55rem 0.75rem;border-radius:0.5rem;border:none;cursor:pointer;
-  background:#1F5A96;color:#fff;font-size:1rem;font-family:inherit">📤 Condividi ricevuta (PDF allegato)</button>
+  background:{colori.tinta(utente_corrente().get('colore'))};color:#fff;font-size:1rem;font-family:inherit">📤 Condividi ricevuta (PDF allegato)</button>
 <div id="{id_b}_msg" style="font-size:0.85rem;color:#6b6f76;margin-top:0.3rem"></div>
 <script>
 (function () {{
