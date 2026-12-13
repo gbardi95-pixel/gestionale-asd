@@ -331,7 +331,7 @@ def logo_societa():
         return None
 
 # Aspetto dei colori (scelta in Parametri > Aspetto): chiave -> (nome mostrato, CSS aggiunto)
-_ICONE_ROSSE = ("[data-testid='stHeading'] [data-testid='stIconMaterial'],"
+_ICONE_ROSSE = ("[data-testid='stHeadingWithActionElements'] span[role='img'],"
                 "[data-testid='stSidebarNav'] [data-testid='stIconMaterial']")
 _SEZIONI_ROSSE = "[data-testid='stNavSectionHeader'], [data-testid='stNavSectionHeader'] p"
 ASPETTO_PREDEFINITO = "icone"

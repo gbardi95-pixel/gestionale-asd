@@ -26,6 +26,8 @@ css = colori.css_personale("verde")
 for pezzo in (colori.tinta("verde"), "stSidebarNav", "stNavSectionHeader", "stBaseButton-primary", "stButtonGroup",
               "data-selected", "stSidebar", "stHeader"):
     assert pezzo in css, pezzo
+from modules.pagine import comune
+assert "stHeadingWithActionElements" in comune.CSS_ASPETTO["icone"]  # titoli di pagina, non solo il menu
 print("colori OK")
 
 c = db()
