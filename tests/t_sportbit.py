@@ -35,6 +35,13 @@ assert p["giocatori_casa"] == [{"nome": "ROSSI MARIO", "reti": 2, "ammonizioni":
                                {"nome": "VERDI PAOLO", "reti": 1, "ammonizioni": 1, "espulsioni": 0},
                                {"nome": "SCONOSCIUTO ZETA", "reti": 0, "ammonizioni": 0, "espulsioni": 1}], p["giocatori_casa"]
 assert p["giocatori_ospite"][0]["reti"] == 1
+# Impaginazione cambiata da Sportbit: stesse tabelle ma con altre sigle (ctl35/ctl36), dentro le celle di casa e ospite
+NUOVA = (PAG.replace("ctl30", "ctl35").replace("ctl31", "ctl36")
+         .replace('<table class="rgMasterTable" id="ctl00_cphMain_ctl35_ctl00">', '<table id="ctl00_cphMain_cellHome"><tr><td><table class="rgMasterTable" id="ctl00_cphMain_ctl35_ctl00">')
+         .replace('<table class="rgMasterTable" id="ctl00_cphMain_ctl36_ctl00">', '</td></tr></table><table id="ctl00_cphMain_cellGuest"><tr><td><table class="rgMasterTable" id="ctl00_cphMain_ctl36_ctl00">')
+         .replace("</body>", "</td></tr></table></body>"))
+n = sportbit.leggi_partita(NUOVA)
+assert n["giocatori_casa"] == p["giocatori_casa"] and n["giocatori_ospite"] == p["giocatori_ospite"], n
 vuota = sportbit.leggi_partita(pagina("A", "B", "", "", [], []))
 assert vuota["reti_casa"] is None and vuota["giocatori_casa"] == []
 for rotto in ("<html>niente</html>", PAG.replace("ctl30_ctl00", "altro")):

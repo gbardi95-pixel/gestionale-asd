@@ -44,11 +44,22 @@ def _testo(pagina, identificatore):
     return html.unescape(m.group(1)).strip() if m else ""
 
 
-def _giocatori(pagina, tabella):
-    """Righe di una delle due tabelle dei giocatori (ctl30 = squadra di casa, ctl31 = ospite): nome e conteggio delle icone."""
-    inizio = pagina.find(f'id="ctl00_cphMain_{tabella}_ctl00"')
-    if inizio < 0:
+_TABELLA = re.compile(r'<table[^>]*id="ctl00_cphMain_ctl\d+_ctl00"')
+
+
+def _giocatori(pagina, casa):
+    """Righe della tabella dei giocatori di casa o ospite: nome e conteggio delle icone.
+    La tabella si trova dalla cella di casa o di ospite, non dal numero di controllo (ctl30, ctl35…), che Sportbit ha già cambiato.
+    Senza le celle si usano le due tabelle dei giocatori, nell'ordine in cui compaiono."""
+    cella_casa, cella_ospite = pagina.find('id="ctl00_cphMain_cellHome"'), pagina.find('id="ctl00_cphMain_cellGuest"')
+    if cella_casa >= 0 and cella_ospite > cella_casa:
+        trovata = _TABELLA.search(pagina, cella_casa if casa else cella_ospite, cella_ospite if casa else len(pagina))
+    else:
+        tutte = list(_TABELLA.finditer(pagina))
+        trovata = tutte[0 if casa else 1] if len(tutte) == 2 else None
+    if trovata is None:
         raise ValueError("Non trovo l'elenco dei giocatori nella pagina di Sportbit: l'impaginazione potrebbe essere cambiata.")
+    inizio = trovata.start()
     fine = pagina.find("</table>", inizio)
     giocatori = []
     for riga in re.findall(r'<tr class="rg(?:Alt)?Row".*?</tr>', pagina[inizio:fine], re.S):
@@ -83,5 +94,5 @@ def leggi_partita(pagina):
         "reti_casa": reti("lblHomeTeamPoints"), "reti_ospite": reti("lblGuestTeamPoints"),
         "data": f"{data.group(3)}-{data.group(2)}-{data.group(1)}" if data else None,
         "ora": _testo(pagina, "lblGameDateHour"), "campo": _testo(pagina, "lnkPlayingField"),
-        "giocatori_casa": _giocatori(pagina, "ctl30"), "giocatori_ospite": _giocatori(pagina, "ctl31"),
+        "giocatori_casa": _giocatori(pagina, True), "giocatori_ospite": _giocatori(pagina, False),
     }
