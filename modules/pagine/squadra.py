@@ -160,7 +160,8 @@ def scheda_disciplina(con_contabilita):
         except Exception as ex_pdf:
             st.error(f"Non riesco a leggere il PDF: {ex_pdf}")
             testo = ""
-        squadre = disciplina.nomi_squadre(testo) if testo else []
+        intestazioni_cu = disciplina.intestazioni_da_testo(leggi_impostazione("intestazioni_comunicato", ""))
+        squadre = disciplina.nomi_squadre(testo, intestazioni_cu) if testo else []
         if testo and not squadre:
             st.warning("Non trovo l'elenco delle squadre nel comunicato: il formato potrebbe essere diverso da quello previsto. Non registro nulla.")
         elif squadre:
@@ -172,7 +173,7 @@ def scheda_disciplina(con_contabilita):
                           for s in squadre]
                 predef = simili.index(max(simili)) if comune.NOME_SOCIETA else 0
             nostra = st.selectbox("Il nome della tua società nel comunicato", squadre, index=predef, key="disc_squadra")
-            dati = disciplina.leggi_comunicato(testo, nostra)
+            dati = disciplina.leggi_comunicato(testo, nostra, intestazioni_cu)
             for av in dati["avvisi"]:
                 st.warning(av)
             if dati["numero"] is None:

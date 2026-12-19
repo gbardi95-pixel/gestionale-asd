@@ -36,6 +36,10 @@ def associazione():
         nuovi["nome_nei_comunicati"] = st.text_input(
             "Nome della società nei comunicati disciplinari", value=leggi_impostazione("nome_nei_comunicati", ""),
             help="Come è scritto nei comunicati dell'ente. Si aggiorna anche da solo quando si registra un comunicato.")
+        nuovi["intestazioni_comunicato"] = st.text_input(
+            "Intestazioni di pagina dei comunicati da ignorare", value=leggi_impostazione("intestazioni_comunicato", ""),
+            help="Con cosa iniziano le righe che l'ente ripete in cima a ogni pagina del comunicato (sigla e denominazione), separate da virgola: "
+                 "il programma le salta nella lettura.")
         if st.form_submit_button("💾 Salva i dati dell'associazione"):
             salva({k: v.strip() for k, v in nuovi.items()}, "Dati dell'associazione salvati.")
 

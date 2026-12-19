@@ -1,8 +1,8 @@
 """Disciplina e statistiche dei giocatori: lettura del comunicato ufficiale (PDF) per la propria società, abbinamento dei nomi,
 situazione di ogni giocatore (diffidato, squalificato) e tabella delle statistiche.
 
-Il comunicato non ha un formato di legge: la lettura è pensata per quelli delle leghe che usano l'impaginazione dei comunicati
-UISP (sezioni «PRIME AMMONIZIONI», «DIFFIDATI», «SQUALIFICHE…», «AMMENDE», classifica marcatori). Se la lega cambia
+Il comunicato non ha un formato di legge: la lettura è pensata per quelli delle leghe che usano un'impaginazione a sezioni
+(«PRIME AMMONIZIONI», «DIFFIDATI», «SQUALIFICHE…», «AMMENDE», classifica marcatori). Se la lega cambia
 impaginazione, `leggi_comunicato` lo segnala con degli avvisi invece di registrare dati sbagliati."""
 import difflib
 import io
@@ -20,7 +20,6 @@ TIPI = {
     "AMMENDA": "Ammenda alla società",
     "ALTRO": "Altro provvedimento",
 }
-_INTESTAZIONI_PAGINA = ("UISP", "UNIONE ITALIANA")
 _SEZIONE = re.compile(r"«\s*(.+?)\s*»")
 _FINE_SEZIONE = re.compile(r"^(CLASSIFICA|RISULTATI|PROSSIMI|PROVVEDIMENTI|GIRONE)\b", re.I)
 
@@ -54,13 +53,18 @@ def abbina_nome(nome, candidati):
     return None, [aid for punteggio, aid in simili[:3] if punteggio >= 0.75]
 
 
-def _righe_utili(testo):
-    """Righe del comunicato senza intestazioni di pagina, indirizzi e numeri di pagina."""
+def intestazioni_da_testo(testo):
+    """Inizi delle righe di intestazione di pagina da ignorare (impostazione «intestazioni_comunicato», separati da virgola): tupla in maiuscolo."""
+    return tuple(p.strip().upper() for p in str(testo or "").split(",") if p.strip())
+
+
+def _righe_utili(testo, intestazioni=()):
+    """Righe del comunicato senza intestazioni di pagina (quelle che iniziano come indicato in `intestazioni`), indirizzi e numeri di pagina."""
     for riga in testo.splitlines():
         r = " ".join(riga.split())
         if not r or r.isdigit():
             continue
-        if r.upper().startswith(_INTESTAZIONI_PAGINA) or "@" in r or "www." in r.lower() or "Tel." in r:
+        if (intestazioni and r.upper().startswith(intestazioni)) or "@" in r or "www." in r.lower() or "Tel." in r:
             continue
         yield r
 
@@ -74,11 +78,11 @@ def intestazione(testo):
     return int(m.group(1)), f"{m.group(4)}-{m.group(3)}-{m.group(2)}", ente
 
 
-def nomi_squadre(testo):
+def nomi_squadre(testo, intestazioni=()):
     """Squadre elencate nella classifica (nome seguito dalle 9 colonne di numeri PT PG PV PN PP GF GS DF CD)."""
     riga_classifica = re.compile(r"^(.*?)\s+" + r"\s+".join([r"-?\d+"] * 9) + r"$")
     squadre, precedente = [], ""
-    for r in _righe_utili(testo):
+    for r in _righe_utili(testo, intestazioni):
         m = riga_classifica.match(r)
         if m and not r.isdigit():
             nome = (precedente + " " + m.group(1)).strip() if precedente.endswith("-") else m.group(1).strip()
@@ -129,13 +133,13 @@ def _dettagli(testo):
     }
 
 
-def leggi_comunicato(testo, squadra):
+def leggi_comunicato(testo, squadra, intestazioni=()):
     """Dati del comunicato che riguardano la squadra indicata.
 
     Restituisce {numero, data, ente, provvedimenti: [...], marcatori: [{nome, reti}], avvisi: [...]}. Ogni provvedimento ha
     tipo (chiavi di TIPI), nome (vuoto per le ammende, che sono della società), giornate, fino_al, articolo, importo, testo."""
     numero, data, ente = intestazione(testo)
-    squadre = nomi_squadre(testo)
+    squadre = nomi_squadre(testo, intestazioni)
     avvisi = []
     if numero is None:
         avvisi.append("Non trovo il numero e la data del comunicato (di solito «CU 6 del 28/10/2026» in alto).")
@@ -154,7 +158,7 @@ def leggi_comunicato(testo, squadra):
             provvedimenti.append({"tipo": voce["tipo"], "giornate": voce["giornate"], "sezione": voce["sezione"], **d})
         voce = None
 
-    for r in _righe_utili(testo):
+    for r in _righe_utili(testo, intestazioni):
         if re.search(r"MARCATORI", r, re.I) and _FINE_SEZIONE.match(r):
             chiudi_voce()
             sezione, in_marcatori = None, True

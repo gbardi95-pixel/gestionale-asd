@@ -8,7 +8,7 @@ SQ = ["ASD ROSSA", "BLU BOYS", "US VERDE ALTA", "VERDE"]
 righe_classifica = "\n".join(f"{i + 1}\n \n{s} 3 1 1 0 0 2 1 1 0" for i, s in enumerate(SQ))
 TESTO = f"""CU 7 del 04/11/2026
 COMITATO TERRITORIALE DI PROVA APS
-UISP COMITATO TERRITORIALE DI PROVA
+SIGLA COMITATO TERRITORIALE DI PROVA
 19100 Città - Tel. +39.000 - prova@esempio.it
 CLASSIFICA – GIRONE 1
 {righe_classifica}
@@ -138,4 +138,10 @@ vai(at, "squadra_scheda", "Disciplina")
 assert not [b for b in at.button if b.label.startswith("➕ Registra il debito")], "ammenda proposta due volte"
 at = nuovo(f, "pagina_spese")
 assert any("da pagare" in e.label for e in at.expander), [e.label for e in at.expander]
+# Intestazioni di pagina: ignorate solo se indicate (impostazione «intestazioni_comunicato»)
+assert d.intestazioni_da_testo(" sigla , Ente Esempio ,") == ("SIGLA", "ENTE ESEMPIO") and d.intestazioni_da_testo(None) == ()
+con_testata = "SIGLA ENTE 9 9 9 9 9 9 9 9 9\n" + TESTO
+assert "SIGLA ENTE" in d.nomi_squadre(con_testata)
+assert d.nomi_squadre(con_testata, d.intestazioni_da_testo("sigla")) == SQ
+print("intestazioni di pagina OK")
 print("TUTTO OK")
