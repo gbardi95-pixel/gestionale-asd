@@ -6,7 +6,7 @@ import difflib
 import urllib.parse
 import pandas as pd
 import streamlit as st
-from modules import calendario, disciplina, qualifiche, quote, solleciti, sportbit, squadra, utenti
+from modules import calendario, disciplina, qualifiche, quote, regole_squadra, solleciti, sportbit, squadra, utenti
 from modules.pagine.comune import (dove_si_cambia, utente_corrente, CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, valore_pulito, leggi_impostazione,
     salva_impostazioni, puo_salvare, area_sportiva, solo_proprie_squadre, stagione_sportiva, scheda_attiva, registra_spesa, situazione_disciplinare, segno_disciplina)
 
@@ -416,7 +416,10 @@ def togli_dalla_convocazione(ev, nomi, non_idonei):
 def pagina_squadra():
     area_sportiva()
     st.subheader(":material/campaign: Convocazioni e presenze")
-    categorie_sq = [c for c in CATEGORIE_LISTA if c != "STAFF"]
+    categorie_sq = comune.squadre_attive_lista()  # solo le squadre attive (Impostazioni → Squadre)
+    if not categorie_sq:
+        st.info("Nessuna squadra attiva: attivala in Impostazioni → Squadre.")
+        return
     df_gioc = leggi_df(
         """
         SELECT a.id, a.denominazione, a.telefono, a.email, t.categoria, t.ruolo_campo, c.data_scadenza AS scad, c.stato_idoneita AS idoneita
@@ -503,6 +506,9 @@ def pagina_squadra():
             situazioni_gara = situazione_disciplinare(set(nomi_sq), cat_sq, data_cv)  # alla data della partita
             conv_cv = st.multiselect("Convocati", convocabili, format_func=lambda a: nomi_sq[a] + segno_disciplina(situazioni_gara.get(a)),
                                      placeholder="Scrivi il nome per cercare o scegli i giocatori")
+            max_conv = regole_squadra.max_giocatori(comune.valori_squadre(), cat_sq)
+            st.caption(f"Massimo {max_conv} giocatori per questa squadra (si cambia in Impostazioni → Squadre): se lo superi il programma avvisa, ma salva lo stesso."
+                       if max_conv else "Nessun limite di giocatori impostato per questa squadra.")
             if len(convocabili) < len(nomi_sq):
                 st.error("🛑 **Non convocabili**: senza un certificato medico valido il giorno della partita\n\n"
                          + "\n".join(f"- 🛑 {nomi_sq[a]}: {m}" for a, m in motivi_gara.items() if m))
@@ -546,7 +552,8 @@ def pagina_squadra():
                                      rit_ora_cv.strip() or None, rit_luogo_cv.strip() or None, note_cv.strip() or None]).lastrowid
                             for aid in conv_cv:
                                 w_conn.execute("INSERT OR REPLACE INTO presenze_evento (evento_id, anagrafica_id, stato) VALUES (?, ?, 'CONVOCATO')", [ev, int(aid)])
-                        st.session_state["flash"] = f"Convocazione {'sostituita' if gia is not None else 'salvata'}: {len(conv_cv)} giocatori."
+                        st.session_state["flash"] = (f"Convocazione {'sostituita' if gia is not None else 'salvata'}: {len(conv_cv)} giocatori."
+                                                     + (f" ⚠️ Sono più del massimo di {max_conv}." if max_conv and len(conv_cv) > max_conv else ""))
                         st.session_state["sq_conv_salvate"] = n_salvate + 1
                         st.session_state["sq_conv_sel_id"] = ev
                         st.rerun()
@@ -570,6 +577,7 @@ def pagina_squadra():
             df_conv = leggi_df("SELECT p.anagrafica_id, a.denominazione FROM presenze_evento p JOIN anagrafiche a ON a.id = p.anagrafica_id "
                                "WHERE p.evento_id = ? AND p.stato = 'CONVOCATO' ORDER BY a.denominazione", [ev_sel])
             conv_nomi = df_conv["denominazione"].tolist()
+            comune.mostra_limite(len(conv_nomi), regole_squadra.max_giocatori(comune.valori_squadre(), cat_sq), "Convocati")
             testo_cv = squadra.testo_convocazione({k: (None if pd.isna(v) else v) for k, v in riga_ev.items()}, conv_nomi, comune.NOME_SOCIETA,
                                                  leggi_impostazione("testo_convocazione", ""))
             motivi_salvata = motivi_cert(riga_ev["data"])

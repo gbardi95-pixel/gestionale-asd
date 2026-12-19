@@ -46,7 +46,6 @@ def pagina_utenti():
     schede_utenti = ["👥 Utenti", "📜 Registro attività"]
     scheda_utenti = scheda_attiva(schede_utenti, "utenti_scheda")
     io_stesso = utente_corrente().get("id")
-    squadre_possibili = [c for c in CATEGORIE_LISTA if c != "STAFF"]
 
     if scheda_utenti == schede_utenti[0]:
         if "ut_password_nuova" in st.session_state:
@@ -65,6 +64,10 @@ def pagina_utenti():
         df_ut["ruolo"] = [utenti.ruolo_letto(r, v) for r, v in zip(df_ut["ruolo"], df_ut["revisore"])]
         nomi_soci = {int(a): nome + (f" ({cf})" if cf else "") for a, nome, cf in soci}
         abbinati = {int(r.id): None if pd.isna(r.anagrafica_id) else int(r.anagrafica_id) for r in df_ut.itertuples()}
+        # Solo le squadre attive (Impostazioni → Squadre) più quelle già assegnate a qualcuno, perché una modifica non le tolga senza volerlo
+        attive_sq = set(comune.squadre_attive_lista())
+        assegnate_sq = {c for testo in df_ut["squadre"] for c in utenti.squadre_da_testo(testo)}
+        squadre_possibili = [c for c in CATEGORIE_LISTA if c != "STAFF" and (c in attive_sq or c in assegnate_sq)]
         if df_ut.empty:
             st.info("Nessun utente ancora: crea il primo qui sotto (per te stesso, come amministratore).")
         else:

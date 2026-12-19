@@ -3,9 +3,10 @@ from modules.pagine import comune
 from modules.pagine.comune import tabella
 import base64
 import datetime
+from collections import Counter
 import pandas as pd
 import streamlit as st
-from modules import distinte, qualifiche, utenti
+from modules import distinte, qualifiche, regole_squadra, utenti
 from modules.pagine.comune import (utente_corrente, ETICHETTE_SQUADRE, db_write, leggi_df, valore_pulito, scheda_attiva,
     area_sportiva, solo_proprie_squadre, situazione_disciplinare, segno_disciplina)
 
@@ -189,6 +190,11 @@ def pagina_distinte():
                                   format_func=lambda pid: pers[pid]["denominazione"] + segno_disciplina(situazioni_dist.get(pid)), key=k + "gioc",
                                   placeholder="Scrivi il nome per cercare o scegli i giocatori")
         sel_gioc = sorted(sel_gioc, key=lambda pid: pers[pid]["denominazione"].casefold())
+        # Limiti della squadra (Impostazioni → Squadre): quella della convocazione, altrimenti la più frequente tra i giocatori scelti
+        valori_sq = comune.valori_squadre()
+        cat_limiti = conv_sel.categoria if conv_sel is not None and valore_pulito(conv_sel.categoria) else next(
+            iter(Counter(pers[pid].get("categoria") for pid in sel_gioc if pers[pid].get("categoria") not in (None, "STAFF")).most_common(1)), ("PRIMA_SQUADRA",))[0]
+        comune.mostra_limite(len(sel_gioc), regole_squadra.max_giocatori(valori_sq, cat_limiti), "Giocatori in distinta")
         for pid in sel_gioc:
             if situazioni_dist.get(pid, ("",))[0] == "SQUALIFICATO":
                 st.warning(f"⛔ {pers[pid]['denominazione']}: {situazioni_dist[pid][1]}. Controlla sul comunicato prima di metterlo in distinta.")
@@ -230,6 +236,7 @@ def pagina_distinte():
         for pid in sel_dir:
             if situazioni_dist.get(pid, ("",))[0] == "SQUALIFICATO":
                 st.warning(f"⛔ {pers[pid]['denominazione']}: {situazioni_dist[pid][1]}. Controlla sul comunicato prima di inserire il nome in distinta.")
+        comune.mostra_limite(len(sel_dir), regole_squadra.max_dirigenti(valori_sq, cat_limiti), "Allenatori e dirigenti in distinta")
         righe_dir = []
         if sel_dir:
             h = st.columns([3, 2, 1, 1.2, 2])
