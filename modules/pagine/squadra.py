@@ -388,29 +388,61 @@ def compila_ruoli_campo(cat_sq, giocatori):
                         st.error(f"Errore nel salvataggio dei ruoli: {ex_ru}")
 
 
-def togli_dalla_convocazione(ev, nomi, non_idonei):
-    """Toglie singoli giocatori da una convocazione salvata (gli altri restano); per toglierli tutti c'è «Elimina»."""
-    if len(nomi) < 2:
-        return
-    with st.expander("➖ Togli giocatori da questa convocazione"):
-        with st.form(f"sq_togli_{ev}_{len(nomi)}"):
-            via = st.multiselect("Da togliere", list(nomi), format_func=lambda a: ("🛑 " if a in non_idonei else "") + nomi[a],
-                                 placeholder="Scegli i nomi")
-            if not st.form_submit_button("➖ Togli dalla convocazione"):
+def modifica_convocazione(riga_ev, nomi_conv, nomi_sq, motivi, cat_sq):
+    """Modifica di una convocazione salvata: chi è convocato (si aggiunge e si toglie) e ora, avversario, campo, ritrovo e note.
+    Si può aggiungere solo chi può giocare nel giorno della partita; chi è già convocato resta scelto anche se non idoneo (segnato 🛑).
+    Per togliere tutti c'è «Elimina»; la data si cambia dal calendario o con una nuova convocazione."""
+    ev = int(riga_ev["id"])
+    non_idonei = {a for a in nomi_conv if motivi.get(a)}
+    scelte = {**{a: n for a, n in nomi_sq.items() if not motivi.get(a)}, **nomi_conv}
+    pulito = lambda c: valore_pulito(riga_ev[c]) or ""
+    with st.expander("✏️ Modifica convocazione"):
+        with st.form(f"sq_modifica_{ev}_{len(nomi_conv)}"):
+            chi = st.multiselect("Chi è convocato", sorted(scelte, key=lambda a: scelte[a].casefold()), default=list(nomi_conv),
+                                 format_func=lambda a: ("🛑 " if a in non_idonei else "") + scelte[a], placeholder="Scrivi il nome per cercare o scegli i giocatori",
+                                 key=f"mc_chi_{ev}_{len(nomi_conv)}")
+            c1, c2 = st.columns(2)
+            ora = c1.text_input("Ora della partita", value=pulito("ora"), placeholder="15:00", key=f"mc_ora_{ev}")
+            avv = c2.text_input("Avversario", value=pulito("avversario"), key=f"mc_avv_{ev}")
+            c3, c4, c5 = st.columns(3)
+            luogo = c3.text_input("Campo", value=pulito("luogo"), key=f"mc_luogo_{ev}")
+            rit_ora = c4.text_input("Ora del ritrovo", value=pulito("ritrovo_ora"), placeholder="13:45", key=f"mc_rit_ora_{ev}")
+            rit_luogo = c5.text_input("Luogo del ritrovo", value=pulito("ritrovo_luogo"), key=f"mc_rit_luogo_{ev}")
+            note = st.text_area("Note per i convocati", value=pulito("note"), height=70, key=f"mc_note_{ev}")
+            if not st.form_submit_button("💾 Salva le modifiche", type="primary"):
                 return
-            if not via:
-                st.error("Scegli almeno un nome da togliere.")
-            elif len(via) == len(nomi):
-                st.error("Per toglierli tutti usa «Elimina questa convocazione».")
-            else:
-                distinta = not leggi_df("SELECT 1 FROM distinte_gara WHERE evento_id = ?", [ev]).empty
+            if not chi:
+                st.error("Per non avere convocati usa «Elimina questa convocazione».")
+                return
+            tolti = [a for a in nomi_conv if a not in chi]
+            aggiunti = [a for a in chi if a not in nomi_conv]
+            distinta = not leggi_df("SELECT 1 FROM distinte_gara WHERE evento_id = ?", [ev]).empty
+            try:
                 with db_write() as w_conn:
-                    for a in via:
+                    w_conn.execute("UPDATE eventi_squadra SET ora = ?, avversario = ?, luogo = ?, ritrovo_ora = ?, ritrovo_luogo = ?, note = ? WHERE id = ?",
+                                   [ora.strip() or None, avv.strip() or None, luogo.strip() or None, rit_ora.strip() or None,
+                                    rit_luogo.strip() or None, note.strip() or None, ev])
+                    for a in tolti:
                         w_conn.execute("DELETE FROM presenze_evento WHERE evento_id = ? AND anagrafica_id = ? AND stato = 'CONVOCATO'", [ev, int(a)])
-                st.session_state["flash"] = (f"Tolti dalla convocazione: {', '.join(nomi[a] for a in via)}. Se avevi già mandato il messaggio, rimandalo."
-                                             + (" La distinta già compilata va corretta a parte." if distinta else ""))
-                st.session_state["sq_conv_sel_id"] = ev
-                st.rerun()
+                    for a in aggiunti:
+                        w_conn.execute("INSERT OR REPLACE INTO presenze_evento (evento_id, anagrafica_id, stato) VALUES (?, ?, 'CONVOCATO')", [ev, int(a)])
+            except Exception as ex_mod:
+                st.error(f"Errore nel salvataggio: {ex_mod}")
+                return
+            massimo = regole_squadra.max_giocatori(comune.valori_squadre(), cat_sq)
+            parti = ["Convocazione aggiornata."]
+            if aggiunti:
+                parti.append("Aggiunti: " + ", ".join(scelte[a] for a in aggiunti) + ".")
+            if tolti:
+                parti.append("Tolti: " + ", ".join(scelte[a] for a in tolti) + ".")
+            parti.append("Se avevi già mandato il messaggio, rimandalo.")
+            if distinta:
+                parti.append("La distinta già compilata va corretta a parte.")
+            if massimo and len(chi) > massimo:
+                parti.append(f"⚠️ Sono più del massimo di {massimo}.")
+            st.session_state["flash"] = " ".join(parti)
+            st.session_state["sq_conv_sel_id"] = ev
+            st.rerun()
 
 
 def pagina_squadra():
@@ -613,8 +645,8 @@ def pagina_squadra():
                 st.session_state["flash"] = "Convocazione eliminata." + (" La partita resta nel calendario." if dal_calendario else "")
                 st.session_state.pop("sq_conv_sel_id", None)
                 st.rerun()
-            togli_dalla_convocazione(ev_sel, {int(r.anagrafica_id): r.denominazione for r in df_conv.itertuples()},
-                                     {int(a) for a in fuori_regola} if str(riga_ev["data"]) >= str(datetime.date.today()) else set())
+            modifica_convocazione(riga_ev, {int(r.anagrafica_id): r.denominazione for r in df_conv.itertuples()}, nomi_sq,
+                                  motivi_salvata if str(riga_ev["data"]) >= str(datetime.date.today()) else {}, cat_sq)
 
     if scheda_squadra == schede_squadra[1]:
         p1, p2 = st.columns(2)

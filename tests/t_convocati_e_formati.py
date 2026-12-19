@@ -40,17 +40,16 @@ def convocazioni():
     return at
 
 
-# 1. Si toglie un solo giocatore: gli altri restano, il messaggio per WhatsApp si aggiorna
+# 1. Con «Modifica convocazione» si toglie un solo giocatore: gli altri restano, il messaggio per WhatsApp si aggiorna
 at = convocazioni()
-togli = lambda at: campo(at.multiselect, "Da togliere")
-assert any(o == "🛑 Carlo Gamma" for o in togli(at).options), togli(at).options
-bottone(at, "➖ Togli dalla convocazione").click().run()
-assert any("almeno un nome" in e.value for e in at.error), [e.value for e in at.error]
-togli(at).set_value([ids["Ada Alfa"], ids["Bruno Beta"], ids["Carlo Gamma"]])
-bottone(at, "➖ Togli dalla convocazione").click().run()
-assert any("Elimina questa convocazione" in e.value for e in at.error) and len(convocati(ev)) == 3
-togli(at).set_value([ids["Carlo Gamma"]])
-bottone(at, "➖ Togli dalla convocazione").click().run()
+chi = lambda at: campo(at.multiselect, "Chi è convocato")
+assert any(o == "🛑 Carlo Gamma" for o in chi(at).options), chi(at).options
+chi(at).set_value([])
+bottone(at, "💾 Salva le modifiche").click().run()
+assert any("Elimina questa convocazione" in e.value for e in at.error), [e.value for e in at.error]
+assert len(convocati(ev)) == 3
+chi(at).set_value([ids["Ada Alfa"], ids["Bruno Beta"]])
+bottone(at, "💾 Salva le modifiche").click().run()
 assert not at.exception, at.exception
 assert convocati(ev) == sorted([ids["Ada Alfa"], ids["Bruno Beta"]]) and convocati(passata) == [ids["Ada Alfa"]]
 assert any("Carlo Gamma" in s.value for s in at.success), [s.value for s in at.success]
