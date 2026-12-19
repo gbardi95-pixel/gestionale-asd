@@ -76,8 +76,8 @@ def pagina_distinte():
         df_conv = leggi_df(
             "SELECT e.id, e.data, e.ora, e.categoria, e.avversario, e.luogo, e.squadra_casa, e.squadra_ospite, e.competizione, "
             "(SELECT COUNT(*) FROM presenze_evento p WHERE p.evento_id = e.id AND p.stato = 'CONVOCATO') AS convocati "
-            "FROM eventi_squadra e WHERE e.tipo = 'PARTITA' AND e.data BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM distinte_gara d WHERE d.evento_id = e.id) "
-            "ORDER BY e.data, e.id", [str(datetime.date.today() - datetime.timedelta(days=30)), str(datetime.date.today() + datetime.timedelta(days=14))])
+            "FROM eventi_squadra e WHERE e.tipo = 'PARTITA' AND e.data >= ? AND NOT EXISTS (SELECT 1 FROM distinte_gara d WHERE d.evento_id = e.id) "
+            "ORDER BY e.data, e.id", [str(datetime.date.today() - datetime.timedelta(days=30))])
         if solo_proprie_squadre():
             df_conv = df_conv[df_conv["categoria"].isin(utente_corrente()["squadre"])]
         conv_righe = {f"c{int(r.id)}": r for r in df_conv.itertuples()}
@@ -91,6 +91,7 @@ def pagina_distinte():
             st.session_state["dist_sel"] = st.session_state.pop("dist_sel_prossima")
         if st.session_state.get("dist_sel") not in etichette:
             st.session_state.pop("dist_sel", None)
+        st.caption("Le distinte «Dal calendario» comprendono le partite degli ultimi 30 giorni senza distinta e tutte quelle future.")
         scelta_dist = st.selectbox("Distinta da compilare", list(etichette), format_func=etichette.get, key="dist_sel",
                                    help="Scegli una distinta dell'archivio per correggerla, creane una nuova, oppure parti da una convocazione "
                                         "già fatta dalla parte sportiva: giocatori e dati della partita arrivano già compilati.")
