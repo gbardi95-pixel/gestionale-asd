@@ -9,7 +9,7 @@ import time
 import pandas as pd
 import streamlit as st
 from contextlib import contextmanager
-from modules import backup, colori, disciplina, esercizio, fattura_xml, incarichi, qualifiche, quote, ricevuta_pdf, solleciti, stagione, utenti
+from modules import backup, colori, disciplina, esercizio, fattura_xml, incarichi, qualifiche, quote, regole_squadra, ricevuta_pdf, solleciti, stagione, utenti
 from modules.db import ERRORE_ESERCIZIO_CHIUSO, connessione_replica, get_connection
 
 # Versione dello schema e valori letti dai Secrets: li riscrive app.py a ogni apertura di pagina
@@ -301,6 +301,26 @@ def leggi_impostazione(chiave, predefinito=""):
     """Valore salvato nella tabella impostazioni (testi e preferenze dell'app), o il predefinito."""
     df = leggi_df("SELECT valore FROM impostazioni WHERE chiave = ?", [chiave])
     return str(df["valore"].iloc[0]) if not df.empty and df["valore"].iloc[0] is not None else predefinito
+
+def valori_squadre():
+    """Impostazioni per squadra (attiva, limiti) come dizionario {chiave: valore}: una sola lettura (vedi modules/regole_squadra.py)."""
+    df = leggi_df("SELECT chiave, valore FROM impostazioni WHERE chiave LIKE 'squadra\\_%' ESCAPE '\\'")
+    return {r.chiave: r.valore for r in df.itertuples()}
+
+def mostra_limite(n, massimo, cosa):
+    """Conteggio «n su massimo» sotto una scelta di persone: grigio sotto il limite, avviso al limite e oltre. Non blocca mai."""
+    stato, testo = regole_squadra.stato_limite(n, massimo)
+    if stato in ("ok", "libero"):
+        st.caption(f"{cosa}: {testo}")
+    elif stato == "raggiunto":
+        st.warning(f"⚠️ {cosa}: {testo}.")
+    else:
+        st.warning(f"⚠️ {cosa}: {testo}. Il salvataggio resta possibile, ma controlla il regolamento.")
+
+def squadre_attive_lista(codici=None):
+    """Squadre attive (nell'ordine di CATEGORIE_LISTA, STAFF escluso salvo richiesta)."""
+    valori = valori_squadre()
+    return regole_squadra.squadre_attive(valori, codici if codici is not None else [c for c in CATEGORIE_LISTA if c != "STAFF"])
 
 def salva_impostazioni(w_conn, valori):
     for chiave, valore in valori.items():

@@ -1,7 +1,7 @@
 """Pagina «Impostazioni generali»: associazione, stagione ed esercizio, aspetto e funzioni."""
 import base64
 import streamlit as st
-from modules import esercizio
+from modules import esercizio, regole_squadra
 from modules.pagine import comune
 from modules.pagine.comune import (db_write, leggi_df, leggi_impostazione, salva_impostazioni, scheda_attiva,
     mese_inizio_stagione, mese_inizio_esercizio, CAMPI_SOCIETA)
@@ -9,12 +9,14 @@ from modules.pagine.comune import (db_write, leggi_df, leggi_impostazione, salva
 
 def pagina_impostazioni():
     st.subheader(":material/tune: Impostazioni generali")
-    schede_impostazioni = ["🏛️ Associazione", "📅 Stagione ed esercizio", "🎨 Aspetto e funzioni"]
+    schede_impostazioni = ["🏛️ Associazione", "📅 Stagione ed esercizio", "⚽ Squadre", "🎨 Aspetto e funzioni"]
     scheda = scheda_attiva(schede_impostazioni, "impostazioni_scheda")
     if scheda == schede_impostazioni[0]:
         associazione()
     elif scheda == schede_impostazioni[1]:
         stagione_ed_esercizio()
+    elif scheda == schede_impostazioni[2]:
+        squadre()
     else:
         aspetto_e_funzioni()
 
@@ -77,6 +79,31 @@ def stagione_ed_esercizio():
             st.warning("Ci sono aperture già registrate: se cambi l'inizio dell'esercizio vanno eliminate e rifatte per i nuovi periodi.")
         if cambiato and st.button("💾 Salva inizio esercizio"):
             salva({"mese_inizio_esercizio": str(esercizio.MESI.index(nuovo) + 1)}, f"Esercizio sociale impostato con inizio a {nuovo}.")
+
+
+def squadre():
+    """Squadre attive e limiti di giocatori e dirigenti per squadra (solo avvisi, mai blocchi)."""
+    st.markdown("#### Squadre della società")
+    st.caption("Attiva solo le squadre che la società ha davvero: le altre non compaiono nelle scelte di convocazioni, utenti e dashboard "
+               "(i dati già registrati restano). I limiti sono quelli del regolamento della tua lega: il programma avvisa quando si arriva al "
+               "massimo o lo si supera, ma non impedisce di salvare. Predefiniti UISP calcio a 11: 18 giocatori e 4 dirigenti in distinta. "
+               "Con 0 non c'è limite.")
+    valori = comune.valori_squadre()
+    nuovi = {}
+    for codice in [c for c in comune.CATEGORIE_LISTA if c != "STAFF"]:
+        c1, c2, c3 = st.columns([2, 1, 1])
+        attiva = c1.toggle(comune.nome_squadra(codice), value=regole_squadra.squadra_attiva(valori, codice), key=f"sq_att_{codice}")
+        mg = regole_squadra.max_giocatori(valori, codice)
+        md = regole_squadra.max_dirigenti(valori, codice)
+        n_g = c2.number_input("Max giocatori", 0, 99, int(mg or 0), key=f"sq_mg_{codice}", disabled=not attiva)
+        n_d = c3.number_input("Max dirigenti", 0, 20, int(md or 0), key=f"sq_md_{codice}", disabled=not attiva)
+        nuovi[regole_squadra.chiave(codice, "attiva")] = "1" if attiva else "0"
+        nuovi[regole_squadra.chiave(codice, "max_giocatori")] = str(int(n_g))
+        nuovi[regole_squadra.chiave(codice, "max_dirigenti")] = str(int(n_d))
+    if not any(nuovi[regole_squadra.chiave(c, "attiva")] == "1" for c in comune.CATEGORIE_LISTA if c != "STAFF"):
+        st.warning("Nessuna squadra attiva: convocazioni e distinte non avranno squadre da scegliere.")
+    if st.button("💾 Salva le squadre", key="squadre_salva", disabled=not comune.puo_salvare()):
+        salva(nuovi, "Squadre e limiti salvati.")
 
 
 def aspetto_e_funzioni():
