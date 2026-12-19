@@ -91,6 +91,7 @@ def pagina_distinte():
             st.session_state["dist_sel"] = st.session_state.pop("dist_sel_prossima")
         if st.session_state.get("dist_sel") not in etichette:
             st.session_state.pop("dist_sel", None)
+        st.caption("Le distinte «Dal calendario» comprendono le partite senza distinta degli ultimi 30 giorni e dei prossimi 14 giorni.")
         scelta_dist = st.selectbox("Distinta da compilare", list(etichette), format_func=etichette.get, key="dist_sel",
                                    help="Scegli una distinta dell'archivio per correggerla, creane una nuova, oppure parti da una convocazione "
                                         "già fatta dalla parte sportiva: giocatori e dati della partita arrivano già compilati.")
