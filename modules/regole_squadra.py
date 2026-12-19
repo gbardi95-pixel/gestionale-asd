@@ -4,7 +4,7 @@ I valori stanno nella tabella `impostazioni` (chiavi `squadra_<CODICE>_attiva`, 
 cambiare la struttura del database. Le funzioni lavorano su un dizionario {chiave: valore}, così si provano senza database.
 Il limite è solo un avviso: non blocca mai un salvataggio. Un limite vuoto o 0 significa «nessun limite»."""
 
-# Predefiniti: regolamento UISP calcio a 11, massimo 18 giocatori (11 titolari e 7 riserve) e 4 dirigenti in distinta
+# Predefiniti: calcio a 11, massimo 18 giocatori (11 titolari e 7 riserve) e 4 dirigenti in distinta
 MAX_GIOCATORI_PREDEFINITO = 18
 MAX_DIRIGENTI_PREDEFINITO = 4
 SQUADRE_ATTIVE_PREDEFINITE = {"PRIMA_SQUADRA"}

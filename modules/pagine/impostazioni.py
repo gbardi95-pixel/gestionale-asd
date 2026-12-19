@@ -86,7 +86,7 @@ def squadre():
     st.markdown("#### Squadre della società")
     st.caption("Attiva solo le squadre che la società ha davvero: le altre non compaiono nelle scelte di convocazioni, utenti e dashboard "
                "(i dati già registrati restano). I limiti sono quelli del regolamento della tua lega: il programma avvisa quando si arriva al "
-               "massimo o lo si supera, ma non impedisce di salvare. Predefiniti UISP calcio a 11: 18 giocatori e 4 dirigenti in distinta. "
+               "massimo o lo si supera, ma non impedisce di salvare. "
                "Con 0 non c'è limite.")
     valori = comune.valori_squadre()
     nuovi = {}
