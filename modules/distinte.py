@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 
-import jinja2
+from jinja2.sandbox import SandboxedEnvironment
 from docxtpl import DocxTemplate
 
 # Modello generico incluso nel progetto; un modello personalizzato si carica dall'app e resta nel database.
@@ -98,7 +98,7 @@ def contesto_distinta(testata, righe_distinta, societa=""):
 def genera_docx(modello_bytes, contesto):
     """Compila il modello Word con i dati della distinta e restituisce il file .docx."""
     modello = DocxTemplate(io.BytesIO(modello_bytes))
-    ambiente = jinja2.Environment(autoescape=True)
+    ambiente = SandboxedEnvironment(autoescape=True)  # un modello caricato non può eseguire codice sul server
     ambiente.filters["righe"] = righe
     modello.render(contesto, ambiente)
     out = io.BytesIO()
