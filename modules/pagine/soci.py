@@ -133,6 +133,77 @@ def scheda_storico_incarichi():
                 st.rerun()
 
 
+def importa_righe(w_conn, df_import):
+    """Inserisce i tesserati del file Excel. Restituisce (quanti inseriti, righe scartate con il motivo)."""
+    count = 0
+    errors = []
+    for i, row in df_import.iterrows():
+        anag_id = None
+        try:
+            nome = str(row.get("Cognome_Nome", "")).strip()
+            if not nome or nome.lower() == "nan":
+                continue
+
+            cf = str(row.get("Codice_Fiscale", "")).strip() if pd.notna(row.get("Codice_Fiscale")) else ""
+
+            if cf:
+                check_cf = w_conn.execute("SELECT id FROM anagrafiche WHERE codice_fiscale = ?", [cf]).fetchone()
+                if check_cf:
+                    errors.append(f"Riga {i+2}: Codice Fiscale {cf} già esistente.")
+                    continue
+
+            matricola_val = row.get("Matricola_Tessera_N", "")
+            matricola = str(valore_pulito(matricola_val) or "").strip()  # 1234567.0 da Excel -> 1234567
+
+            cat_imported = str(row.get("Categoria", "STAFF")).strip() if pd.notna(row.get("Categoria")) else "STAFF"
+            categoria = cat_imported if cat_imported in CATEGORIE_LISTA else "STAFF"
+            nuove = qualifiche.da_riga(row)  # un valore sconosciuto ferma la riga, con il motivo
+            ruolo = qualifiche.testo(row.get("Ruolo")) or None  # colonna unica dei file vecchi: conservata
+
+            # Gioca: SI/NO dal file; se la colonna manca, lo STAFF non gioca e gli altri sì
+            gioca_raw = row.get("Gioca")
+            if pd.notna(gioca_raw) and str(gioca_raw).strip():
+                gioca_imp = 1 if str(gioca_raw).strip().upper() in ("SI", "SÌ", "S", "X", "1", "TRUE", "VERO") else 0
+            else:
+                gioca_imp = 0 if categoria == "STAFF" else 1
+
+            quota_raw = str(row.get("Quota_Stagionale", 0)).replace(",", ".")
+            quota_stag = float(quota_raw) if pd.notna(row.get("Quota_Stagionale")) else 0.0
+
+            data_ril = data_iso(row.get("Data_Rilascio_Certificato"))
+            scad_medica = data_iso(row.get("Scadenza_Certificato"))
+
+            res_a = w_conn.execute(
+                "INSERT INTO anagrafiche (tipo, denominazione, codice_fiscale) VALUES ('SOCIO_CALCIATORE', ?, ?)",
+                [nome, cf]
+            )
+            anag_id = res_a.lastrowid
+
+            w_conn.execute(
+                "INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, categoria, ruolo, carica, ruolo_campo, ruolo_staff, "
+                "data_tesseramento, quota_stagionale, gioca) VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d', 'now'), ?, ?)",
+                [int(anag_id), matricola, categoria, ruolo, nuove["carica"], nuove["ruolo_campo"], nuove["ruolo_staff"],
+                 quota_stag, gioca_imp]
+            )
+            incarichi.registra_carica(w_conn, anag_id, nuove["carica"])
+
+            if scad_medica and scad_medica.lower() != "nan":
+                rilascio = data_ril if (data_ril and data_ril.lower() != "nan") else ""
+                w_conn.execute(
+                    "INSERT INTO certificati_medici (anagrafica_id, tipo, data_rilascio, data_scadenza, stato_idoneita) "
+                    "VALUES (?, 'AGONISTICO', ?, ?, 'IDONEO')",
+                    [int(anag_id), rilascio, scad_medica]
+                )
+            count += 1
+        except Exception as ex_row:
+            if anag_id:  # riga fallita a metà: si toglie quello che era già entrato
+                for tabella_riga in ("certificati_medici", "incarichi", "tesserati_calcio"):
+                    w_conn.execute(f"DELETE FROM {tabella_riga} WHERE anagrafica_id = ?", [int(anag_id)])
+                w_conn.execute("DELETE FROM anagrafiche WHERE id = ?", [int(anag_id)])
+            errors.append(f"Riga {i+2}: {ex_row}")
+    return count, errors
+
+
 def pagina_soci():
     st.subheader(":material/groups: Anagrafiche: soci, dirigenza e atleti")
 
@@ -400,69 +471,8 @@ def pagina_soci():
                     tabella(df_import.head(10), width="stretch")
 
                     if st.button("🚀 Conferma Importazione Dati nel Database"):
-                        count = 0
-                        errors = []
-
                         with db_write() as w_conn:
-                            for i, row in df_import.iterrows():
-                                try:
-                                    nome = str(row.get("Cognome_Nome", "")).strip()
-                                    if not nome or nome.lower() == "nan":
-                                        continue
-
-                                    cf = str(row.get("Codice_Fiscale", "")).strip() if pd.notna(row.get("Codice_Fiscale")) else ""
-
-                                    if cf:
-                                        check_cf = w_conn.execute("SELECT id FROM anagrafiche WHERE codice_fiscale = ?", [cf]).fetchone()
-                                        if check_cf:
-                                            errors.append(f"Riga {i+2}: Codice Fiscale {cf} già esistente.")
-                                            continue
-
-                                    matricola_val = row.get("Matricola_Tessera_N", "")
-                                    matricola = str(valore_pulito(matricola_val) or "").strip()  # 1234567.0 da Excel -> 1234567
-
-                                    cat_imported = str(row.get("Categoria", "STAFF")).strip() if pd.notna(row.get("Categoria")) else "STAFF"
-                                    categoria = cat_imported if cat_imported in CATEGORIE_LISTA else "STAFF"
-                                    nuove = qualifiche.da_riga(row)  # un valore sconosciuto ferma la riga, con il motivo
-                                    ruolo = qualifiche.testo(row.get("Ruolo")) or None  # colonna unica dei file vecchi: conservata
-
-                                    # Gioca: SI/NO dal file; se la colonna manca, lo STAFF non gioca e gli altri sì
-                                    gioca_raw = row.get("Gioca")
-                                    if pd.notna(gioca_raw) and str(gioca_raw).strip():
-                                        gioca_imp = 1 if str(gioca_raw).strip().upper() in ("SI", "SÌ", "S", "X", "1", "TRUE", "VERO") else 0
-                                    else:
-                                        gioca_imp = 0 if categoria == "STAFF" else 1
-
-                                    quota_raw = str(row.get("Quota_Stagionale", 0)).replace(",", ".")
-                                    quota_stag = float(quota_raw) if pd.notna(row.get("Quota_Stagionale")) else 0.0
-
-                                    data_ril = data_iso(row.get("Data_Rilascio_Certificato"))
-                                    scad_medica = data_iso(row.get("Scadenza_Certificato"))
-
-                                    res_a = w_conn.execute(
-                                        "INSERT INTO anagrafiche (tipo, denominazione, codice_fiscale) VALUES ('SOCIO_CALCIATORE', ?, ?)",
-                                        [nome, cf]
-                                    )
-                                    anag_id = res_a.lastrowid
-
-                                    w_conn.execute(
-                                        "INSERT INTO tesserati_calcio (anagrafica_id, numero_tessera, categoria, ruolo, carica, ruolo_campo, ruolo_staff, "
-                                        "data_tesseramento, quota_stagionale, gioca) VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%d', 'now'), ?, ?)",
-                                        [int(anag_id), matricola, categoria, ruolo, nuove["carica"], nuove["ruolo_campo"], nuove["ruolo_staff"],
-                                         quota_stag, gioca_imp]
-                                    )
-                                    incarichi.registra_carica(w_conn, anag_id, nuove["carica"])
-
-                                    if scad_medica and scad_medica.lower() != "nan":
-                                        rilascio = data_ril if (data_ril and data_ril.lower() != "nan") else ""
-                                        w_conn.execute(
-                                            "INSERT INTO certificati_medici (anagrafica_id, tipo, data_rilascio, data_scadenza, stato_idoneita) "
-                                            "VALUES (?, 'AGONISTICO', ?, ?, 'IDONEO')",
-                                            [int(anag_id), rilascio, scad_medica]
-                                        )
-                                    count += 1
-                                except Exception as ex_row:
-                                    errors.append(f"Riga {i+2}: {ex_row}")
+                            count, errors = importa_righe(w_conn, df_import)
 
                         if errors:
                             st.warning(f"Importati {count} record. Anomalie riscontrate:\n" + "\n".join(errors))
@@ -691,11 +701,15 @@ def pagina_soci():
                             c_ric = conn.execute("SELECT COUNT(*) FROM ricevute_istituzionali WHERE anagrafica_id = ?", [selected_anag_id]).fetchone()[0]
                             c_comp = conn.execute("SELECT COUNT(*) FROM compensi_sportivi WHERE collaboratore_id IN (SELECT id FROM collaboratori_sportivi WHERE anagrafica_id = ?)", [selected_anag_id]).fetchone()[0]
                             c_rimb = conn.execute("SELECT COUNT(*) FROM rimborsi_trasferta WHERE anagrafica_id = ?", [selected_anag_id]).fetchone()[0]
+                            c_arr = conn.execute("SELECT COUNT(*) FROM arretrati_stagione WHERE anagrafica_id = ? AND importo > 0", [selected_anag_id]).fetchone()[0]
                         finally:
                             conn.close()
 
                         if c_ric > 0 or c_comp > 0 or c_rimb > 0:
                             st.error("Impossibile eliminare l'anagrafica: risultano ricevute, compensi o rimborsi trasferta associati. "
+                                     "Se non è più tesserata, imposta lo stato INATTIVO.")
+                        elif c_arr > 0:
+                            st.error("Impossibile eliminare l'anagrafica: ha quote arretrate di stagioni chiuse, che sparirebbero con lei. "
                                      "Se non è più tesserata, imposta lo stato INATTIVO.")
                         else:
                             try:
