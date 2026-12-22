@@ -9,6 +9,10 @@ import pandas as pd
 TABELLE_ESCLUSE = {"modelli_documenti", "utenti", "accessi_ricordati"}  # utenti (password cifrate) e dispositivi ricordati non escono dall'app e il ripristino non li tocca
 TABELLE_NON_RIPRISTINATE = {"registro_attivita"}  # nella copia per consultazione, ma il ripristino non cancella la storia
 LIMITE_CELLA = 32767
+# Nella copia completa i testi più lunghi di una cella (XML delle fatture, logo) vanno a pezzi in un foglio a parte
+FOGLIO_LUNGHI = "Testi lunghi"
+SEGNO_LUNGO = "§testo-lungo:"
+PEZZO = 16000
 
 # Fogli leggibili: nome del foglio -> query con due parametri (inizio e fine dell'esercizio)
 FOGLI_ESERCIZIO = {
@@ -103,6 +107,18 @@ def _cella_sicura(valore):
     return valore
 
 
+def _sposta_lunghi(df, pezzi):
+    """Sostituisce i testi troppo lunghi con un segnaposto e ne aggiunge i pezzi all'elenco. Il «|» davanti a ogni pezzo evita
+    che venga preso per una formula."""
+    def sposta(v):
+        if not isinstance(v, str) or len(v) <= LIMITE_CELLA:
+            return v
+        numero = len({p["Testo"] for p in pezzi}) + 1
+        pezzi.extend({"Testo": numero, "Pezzo": "|" + v[i:i + PEZZO]} for i in range(0, len(v), PEZZO))
+        return f"{SEGNO_LUNGO}{numero}"
+    return df.map(sposta) if not df.empty else df
+
+
 def scrivi_foglio(writer, nome_foglio, df, riga_titolo=None):
     """Scrive il foglio con colonne già larghe quanto il contenuto e intestazione bloccata; il titolo facoltativo va nella prima riga."""
     df = df.map(_cella_sicura) if not df.empty else df
@@ -131,6 +147,8 @@ def backup_completo(conn, versione_schema):
     conteggi = []
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
         dati = {t: pd.read_sql_query(f'SELECT * FROM "{t}"', conn) for t in tabelle}
+        pezzi = []
+        dati = {t: _sposta_lunghi(df, pezzi) for t, df in dati.items()}
         for t in tabelle:
             conteggi.append({"Tabella": t, "Righe": len(dati[t])})
         info = pd.DataFrame(
@@ -139,6 +157,8 @@ def backup_completo(conn, versione_schema):
         scrivi_foglio(writer, "Info", info)
         for t in tabelle:
             scrivi_foglio(writer, t, dati[t])
+        if pezzi:
+            scrivi_foglio(writer, FOGLIO_LUNGHI, pd.DataFrame(pezzi))
     return buffer.getvalue(), conteggi
 
 
@@ -181,9 +201,14 @@ def leggi_copia(file_bytes):
                 pass
     if versione is None:
         raise ValueError("Nel foglio «Info» manca la versione dello schema: il file non sembra una copia completa dell'app.")
+    lunghi = {}
+    if FOGLIO_LUNGHI in wb.sheetnames:
+        for numero, pezzo in wb[FOGLIO_LUNGHI].iter_rows(min_row=2, max_col=2, values_only=True):
+            chiave = f"{SEGNO_LUNGO}{numero}"
+            lunghi[chiave] = lunghi.get(chiave, "") + str(pezzo)[1:]
     tabelle = {}
     for nome in wb.sheetnames:
-        if nome == "Info":
+        if nome in ("Info", FOGLIO_LUNGHI):
             continue
         righe = list(wb[nome].iter_rows(values_only=True))
         if not righe:
@@ -196,7 +221,7 @@ def leggi_copia(file_bytes):
                 continue
             # Testi che iniziano con «=» sono stati salvati con un apostrofo davanti per non diventare formule
             valori = [v[1:] if isinstance(v, str) and v.startswith("'=") else v for v in valori]
-            dati.append(valori)
+            dati.append([lunghi.get(v, v) if isinstance(v, str) else v for v in valori])
         tabelle[nome] = (colonne, dati)
     return versione, tabelle
 
