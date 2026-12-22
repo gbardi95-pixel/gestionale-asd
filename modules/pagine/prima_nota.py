@@ -160,6 +160,14 @@ def moduli_prima_nota():
                     if "compenso" in tipi_coll:
                         st.warning("Questa registrazione è collegata a un compenso: se la modifichi, il compenso e il riepilogo annuale non cambiano; "
                                    "se la elimini, viene eliminato anche il compenso.")
+                        successivi = int(leggi_df(
+                            "SELECT COUNT(*) AS n FROM compensi_sportivi c JOIN compensi_sportivi q ON q.collaboratore_id = c.collaboratore_id "
+                            "AND strftime('%Y', q.data_erogazione) = strftime('%Y', c.data_erogazione) "
+                            "AND (q.data_erogazione > c.data_erogazione OR (q.data_erogazione = c.data_erogazione AND q.id > c.id)) "
+                            "WHERE c.movimento_id = ?", [mov_sel])["n"].iloc[0])
+                        if successivi:
+                            st.warning(f"Ci sono compensi successivi nello stesso anno ({successivi}): se elimini questo, le loro ritenute e i "
+                                       "progressivi non vengono ricalcolati, da verificare con il consulente del lavoro.")
                     if "spesa" in tipi_coll or "pagamento_spesa" in tipi_coll:
                         st.warning("Questa registrazione è collegata al registro spese: se la modifichi, l'importo nel registro non cambia; "
                                    "se la elimini, viene eliminata la spesa (o, per un pagamento, la spesa torna «da pagare»).")

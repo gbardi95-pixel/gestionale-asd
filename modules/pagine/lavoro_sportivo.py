@@ -153,6 +153,9 @@ def pagina_lavoro_sportivo():
                                     "WHERE collaboratore_id = ? AND strftime('%Y', data_erogazione) = ?",
                                     [coll_id, anno_erog]
                                 ).fetchone()[0]
+                                successivi = conn.execute(
+                                    "SELECT COUNT(*) FROM compensi_sportivi WHERE collaboratore_id = ? AND strftime('%Y', data_erogazione) = ? "
+                                    "AND data_erogazione > ?", [coll_id, anno_erog, str(data_erog)]).fetchone()[0]
                             finally:
                                 conn.close()
 
@@ -180,6 +183,9 @@ def pagina_lavoro_sportivo():
 
                             st.session_state["flash"] = (f"Compenso erogato! Netto a pagare: {solleciti.euro(importo_netto)}, INPS a carico della società (stima): "
                                                          f"{solleciti.euro(stima['inps_societa'])} (Progressivo {anno_erog}: {solleciti.euro(new_prog)})")
+                            if successivi:
+                                st.session_state["flash"] += (f" ⚠️ Ci sono compensi con data successiva ({successivi}): le loro ritenute e i progressivi "
+                                                              "non vengono ricalcolati, da verificare con il consulente del lavoro.")
                             st.rerun()
                         except Exception as ex_comp:
                             st.error(f"Errore durante l'erogazione del compenso: {ex_comp}")
