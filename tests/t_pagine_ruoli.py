@@ -55,4 +55,5 @@ print("\nconsultazione salva?", c.execute("SELECT COUNT(*) FROM impostazioni WHE
 # allenatore: niente caricamento del modello Word, solo la sua squadra nelle convocazioni
 at, _ = apri("ALLENATORE", "pagina_distinte")
 print("allenatore modello Word caricabile?", any("Carica modello" in u.label for u in at.get("file_uploader")))
-print("PROBLEMI:", problemi or "nessuno")
+assert not problemi, problemi
+print("TUTTO OK")

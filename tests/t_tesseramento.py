@@ -6,7 +6,8 @@ from base_test import prepara, nuovo, db, bottone, campo
 f = prepara("t_tesseramento")
 at = nuovo(f, "pagina_dashboard")
 c = db()
-anno = __import__("datetime").date.today().year
+from modules import stagione
+anno = stagione.periodo(__import__("datetime").date.today(), 7)[2]  # i parametri valgono per stagione
 c.execute("INSERT INTO parametri_stagione (esercizio, voce, categoria, quota_richiesta) VALUES (?, 'ATLETA', '', 100), (?, 'SCHEDA_ATTIVITA', '', 20)",
           [str(anno), str(anno)])
 c.commit()
@@ -23,6 +24,7 @@ print("importo proposto:", campo(at.number_input, "Importo").value)
 campo(at.number_input, "Importo").set_value(130.0).run()
 bottone(at, "💾 Salva").click().run()
 print("senza pagamento:", [e.value for e in at.error])
+assert any("come è stato pagato" in e.value for e in at.error)
 gruppo(at, "Pagamento").set_value("CONTANTI").run()
 bottone(at, "💾 Salva").click().run()
 assert not at.exception, at.exception
@@ -33,13 +35,15 @@ print("tesserato:", c.execute("SELECT tipo_tessera, categoria, ruolo, gioca FROM
 print("ricevute:", c.execute("SELECT numero_ricevuta, causale, importo, modalita_pagamento, length(pdf_base64) > 100 FROM ricevute_istituzionali").fetchall())
 print("prima nota righe:", c.execute("SELECT COUNT(*) FROM righe_prima_nota").fetchone()[0])
 
+assert [r[0] for r in c.execute("SELECT importo FROM ricevute_istituzionali ORDER BY id")] == [100.0, 30.0], "quota ed erogazione non divise"
+
 # 2. stesso codice fiscale di nuovo: rifiutato
 bottone(at, "➕ Nuovo tesseramento").click().run()
 campo(at.text_input, "Cognome e nome").input("Rossi Mario bis").run()
 campo(at.text_input, "Codice fiscale").input("RSSMRA00A01H501U").run()
 campo(at.toggle, "Incassa").set_value(False).run()
 bottone(at, "💾 Salva").click().run()
-print("doppione:", [e.value for e in at.error])
+assert any("già in anagrafica" in e.value for e in at.error), [e.value for e in at.error]
 
 # 3. persona già in anagrafica: ha già versato tutto, un nuovo incasso è rifiutato; poi una persona senza quota pagata
 gruppo(at, "Persona").set_value("Già in anagrafica").run()
@@ -48,7 +52,8 @@ print("proposto per chi ha pagato:", campo(at.number_input, "Importo").value)
 campo(at.number_input, "Importo").set_value(10.0).run()
 gruppo(at, "Pagamento").set_value("BONIFICO").run()
 bottone(at, "💾 Salva").click().run()
-print("già pagato:", [e.value[:60] for e in at.error])
+assert any("già versato" in e.value for e in at.error), [e.value for e in at.error]
+assert c.execute("SELECT COUNT(*) FROM ricevute_istituzionali").fetchone()[0] == 2
 
 # 4. pagina ricevute e soci si aprono, con il registro e l'invio
 at = nuovo(f, "pagina_ricevute")

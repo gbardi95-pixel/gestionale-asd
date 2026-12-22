@@ -25,6 +25,7 @@ c.executescript(script)
 dopo = istantanea()
 diff = {t: (prima[t][:2], dopo[t][:2]) for t in prima if prima[t] != dopo[t]}
 print("versione:", versione, "| tabelle:", len(attese), "| differenze:", diff)
+assert versione == 12 and not diff, diff
 print("anagrafica:", c.execute("SELECT denominazione, note, telefono FROM anagrafiche").fetchall(), c.execute("SELECT numero_tessera, quota_stagionale FROM tesserati_calcio").fetchall())
 print("cert rilascio vuoto:", c.execute("SELECT data_rilascio FROM certificati_medici").fetchall())
 print("FK attive:", c.execute("PRAGMA foreign_keys").fetchone())
