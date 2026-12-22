@@ -1,13 +1,11 @@
 """Pagina «Parametri stagione»."""
 from modules.pagine import comune
-from modules.pagine.comune import tabella
-import base64
+from modules.pagine.comune import conto_pagamento, tabella
 import datetime
 import pandas as pd
 import streamlit as st
-from modules import esercizio, quote, solleciti, stagione
-from modules.pagine.comune import (dove_si_cambia, CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, get_conto_id, post_journal, leggi_impostazione,
-    salva_impostazioni, puo_salvare, mese_inizio_esercizio, saldi_conti_prima_del, parametri_esercizio, dati_quote, crediti_residui, scheda_attiva,
+from modules import quote, solleciti, stagione
+from modules.pagine.comune import (dove_si_cambia, CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, get_conto_id, post_journal, leggi_impostazione, puo_salvare, saldi_conti_prima_del, parametri_esercizio, dati_quote, crediti_residui, scheda_attiva,
     mese_inizio_stagione, stagioni_vicine,
     stagione_chiusa, chiudi_quote_stagione, esercizio_corrente)
 
@@ -198,7 +196,7 @@ def pagina_parametri():
                         with db_write() as w_conn:
                             righe_pag = [(get_conto_id(w_conn, conto), nome, float(importi_pag[conto]), 0.0)
                                          for _, nome, conto in gruppi_pag if importi_pag[conto] > 0]
-                            acc_fin = get_conto_id(w_conn, {"BONIFICO": "10.01.001", "POS": "10.01.001", "PAYPAL": "10.01.003"}.get(modo_pag, "10.01.002"))
+                            acc_fin = get_conto_id(w_conn, conto_pagamento(modo_pag))
                             righe_pag.append((acc_fin, "Pagamento all'ente", 0.0, totale_pag))
                             post_journal(w_conn, data_pag, f"Ente {es_par}", f"Pagamento all'ente di tesseramento, stagione {es_par}", "ISTITUZIONALE", righe_pag)
                         st.session_state["flash"] = f"Pagamento di {solleciti.euro(totale_pag)} registrato in prima nota."
@@ -224,7 +222,7 @@ def pagina_parametri():
                             with db_write() as w_conn:
                                 righe_rest = []
                                 if rest > 0:
-                                    acc_fin = get_conto_id(w_conn, {"BONIFICO": "10.01.001", "PAYPAL": "10.01.003"}.get(modo_rest, "10.01.002"))
+                                    acc_fin = get_conto_id(w_conn, conto_pagamento(modo_rest))
                                     righe_rest.append((acc_fin, "Cauzione restituita", float(rest), 0.0))
                                 if trattenuto > 0:
                                     righe_rest.append((get_conto_id(w_conn, quote.CONTO_MULTE), "Multe e sanzioni trattenute dalla cauzione",

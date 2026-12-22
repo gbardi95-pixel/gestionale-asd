@@ -9,6 +9,7 @@ Fonti:
 - Modello Redditi ENC e 770: 31 ottobre; saldo IRES: 30 giugno (o 30 luglio con lo 0,40% in più); Certificazione Unica: 16 marzo.
   Date da confermare ogni anno con il commercialista.
 Le scadenze che cadono di sabato, domenica o in un giorno festivo slittano al primo giorno lavorativo.
+I versamenti F24 in scadenza tra il 1° e il 20 agosto slittano al 20 agosto (proroga di Ferragosto, da confermare con il commercialista).
 """
 import datetime
 
@@ -40,7 +41,7 @@ def giorno_utile(giorno):
 def _sedici(anno, mese):
     """Il 16 del mese indicato (mese anche oltre 12), spostato al primo giorno lavorativo."""
     anno, mese = anno + (mese - 1) // 12, (mese - 1) % 12 + 1
-    return giorno_utile(datetime.date(anno, mese, 16))
+    return giorno_utile(datetime.date(anno, mese, 20 if mese == 8 else 16))  # agosto: proroga di Ferragosto
 
 
 def debiti_aperti(accrediti, saldo_aperto):

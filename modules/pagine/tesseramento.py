@@ -2,9 +2,9 @@
 import datetime
 import pandas as pd
 import streamlit as st
-from modules import esercizio, incarichi, quote, solleciti
+from modules import incarichi, quote, solleciti
 from modules.pagine.comune import (ETICHETTE_SQUADRE, db_write, leggi_df, prossimo_numero, CAUSALE_EROGAZIONE, emetti_ricevuta,
-    dividi_incasso, mese_inizio_esercizio, parametri_esercizio, dati_quote, scegli_qualifica, avviso_presidente, azioni_ricevute, PAGAMENTI,
+    dividi_incasso, parametri_esercizio, dati_quote, scegli_qualifica, avviso_presidente, azioni_ricevute, PAGAMENTI,
     stagione_sportiva, stagioni_vicine)
 
 # ---------------------------------------------------------

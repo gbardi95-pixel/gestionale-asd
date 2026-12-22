@@ -6,8 +6,8 @@ import difflib
 import urllib.parse
 import pandas as pd
 import streamlit as st
-from modules import calendario, disciplina, qualifiche, quote, regole_squadra, solleciti, sportbit, squadra, utenti
-from modules.pagine.comune import (dove_si_cambia, utente_corrente, CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, valore_pulito, leggi_impostazione,
+from modules import calendario, disciplina, qualifiche, quote, regole_squadra, solleciti, sportbit, squadra
+from modules.pagine.comune import (dove_si_cambia, utente_corrente, nome_squadra, db_write, leggi_df, valore_pulito, leggi_impostazione,
     salva_impostazioni, puo_salvare, area_sportiva, solo_proprie_squadre, stagione_sportiva, scheda_attiva, registra_spesa, situazione_disciplinare, segno_disciplina)
 
 def importa_da_sportbit(ev_id, ev, nomi_sq):
@@ -127,15 +127,17 @@ def scheda_tabellino(cat_sq, nomi_sq):
                            "Assist": st.column_config.NumberColumn(min_value=0, step=1),
                            "Ammonizioni": st.column_config.NumberColumn(min_value=0, max_value=2, step=1)})
         if st.form_submit_button("💾 Salva il tabellino", type="primary"):
-            if con_risultato and int(modificata["Reti"].sum()) > gol_n:
-                st.error(f"Le reti dei giocatori ({int(modificata['Reti'].sum())}) superano quelle del risultato ({gol_n}).")
+            # chi non è più in elenco (uscito dalla squadra) resta nel tabellino, con le sue reti
+            reti_tot = int(modificata["Reti"].sum()) + int(salvati.loc[~salvati.index.isin(elenco), "reti"].sum())
+            if con_risultato and reti_tot > gol_n:
+                st.error(f"Le reti dei giocatori ({reti_tot}) superano quelle del risultato ({gol_n}).")
             else:
                 try:
                     with db_write() as w_conn:
                         w_conn.execute("UPDATE eventi_squadra SET gol_nostri = ?, gol_avversari = ? WHERE id = ?",
                                        [int(gol_n) if con_risultato else None, int(gol_a) if con_risultato else None, ev_id])
-                        w_conn.execute("DELETE FROM tabellino_giocatori WHERE evento_id = ?", [ev_id])
                         for aid, (_, r) in zip(elenco, modificata.iterrows()):
+                            w_conn.execute("DELETE FROM tabellino_giocatori WHERE evento_id = ? AND anagrafica_id = ?", [ev_id, int(aid)])
                             if r["Ha giocato"] or r["Reti"] or r["Assist"] or r["Ammonizioni"] or r["Espulso"]:
                                 w_conn.execute(
                                     "INSERT INTO tabellino_giocatori (evento_id, anagrafica_id, titolare, minuti, reti, assist, ammonizioni, espulso) "
@@ -679,10 +681,10 @@ def pagina_squadra():
                             ev_all = id_all or w_conn.execute(
                                 "INSERT INTO eventi_squadra (tipo, data, ora, categoria) VALUES ('ALLENAMENTO', ?, ?, ?)",
                                 [str(data_all), ora_all.strip() or None, cat_sq]).lastrowid
-                            w_conn.execute("DELETE FROM presenze_evento WHERE evento_id = ?", [ev_all])
-                            for aid in nomi_sq:
+                            for aid in nomi_sq:  # si riscrive solo chi è in elenco: chi è uscito dalla squadra conserva le sue presenze
                                 stato = "ASSENTE" if aid in assenti else ("GIUSTIFICATO" if aid in giustificati else "PRESENTE")
-                                w_conn.execute("INSERT INTO presenze_evento (evento_id, anagrafica_id, stato) VALUES (?, ?, ?)", [ev_all, int(aid), stato])
+                                w_conn.execute("INSERT INTO presenze_evento (evento_id, anagrafica_id, stato) VALUES (?, ?, ?) "
+                                               "ON CONFLICT(evento_id, anagrafica_id) DO UPDATE SET stato = excluded.stato", [ev_all, int(aid), stato])
                         st.session_state["flash"] = f"Presenze salvate: {len(nomi_sq) - len(assenti) - len(giustificati)} presenti su {len(nomi_sq)}."
                         st.rerun()
                     except Exception as ex_pr:

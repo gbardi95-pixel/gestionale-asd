@@ -3,7 +3,7 @@ import datetime
 import json
 import pandas as pd
 import streamlit as st
-from modules import infrannuale, preventivo, quote, solleciti
+from modules import infrannuale, quote, solleciti
 from modules.pagine import comune
 from modules.pagine.comune import (tabella, db_write, excel_da_fogli, parametri_esercizio, dati_quote, puo_salvare, crediti_residui,
     esercizio_corrente, saldi_conti_prima_del, leggi_impostazione, salva_impostazioni)

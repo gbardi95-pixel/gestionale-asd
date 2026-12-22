@@ -178,6 +178,10 @@ def _accesso_generale(chiave):
         ricorda = st.checkbox(f"Ricordami su questo dispositivo ({utenti.GIORNI_RICORDAMI} giorni)", key=chiave + "_ricorda",
                               help="Non serve rimettere la password finché non premi «Esci». Non usarlo su computer condivisi.")
         if st.form_submit_button("Entra"):
+            fino = scrivi_accesso(lambda c: utenti.blocco_generale(c, ACCESSO_GENERALE["nome"]))
+            if fino:
+                st.error(f"Troppi tentativi sbagliati: accesso bloccato fino alle {fino:%H:%M}.")
+                return
             corretta = hmac.compare_digest(pwd.encode("utf-8"), str(_password_generale()).encode("utf-8"))
             scrivi_accesso(lambda c: utenti.annota(c, ACCESSO_GENERALE["nome"], "Accesso",
                                                    "accesso con la password generale" if corretta else "password generale errata"))

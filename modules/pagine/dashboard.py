@@ -5,9 +5,9 @@ import datetime
 import pandas as pd
 import streamlit as st
 from modules import f24, qualifiche, quote, scadenze, solleciti, utenti
-from modules.pagine.comune import (dove_si_cambia, utente_corrente, pagine_menu, CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, valore_pulito,
-    leggi_impostazione, salva_impostazioni, SQL_NON_EROGAZIONE, esercizio_corrente, stagione_sportiva, saldi_conti_prima_del,
-    parametri_esercizio, dati_quote, puo_salvare, situazione_disciplinare)
+from modules.pagine.comune import (dove_si_cambia, utente_corrente, pagine_menu, CATEGORIE_LISTA, nome_squadra, leggi_df, valore_pulito,
+    leggi_impostazione, SQL_NON_EROGAZIONE, esercizio_corrente, stagione_sportiva, saldi_conti_prima_del,
+    parametri_esercizio, dati_quote, situazione_disciplinare)
 
 def conta(n, uno, tanti):
     """«1 spesa», «3 spese»."""
