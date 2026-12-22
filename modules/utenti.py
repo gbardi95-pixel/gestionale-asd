@@ -217,6 +217,22 @@ def verifica_accesso(conn, nome_utente, password, adesso=None):
             "cambio_password": bool(cambio)}, None
 
 
+def blocco_generale(conn, nome, adesso=None):
+    """Fino a quando la password generale è bloccata per troppi tentativi sbagliati (dal registro attività), None se si può provare."""
+    adesso = adesso or _adesso()
+    righe = conn.execute(
+        "SELECT quando, azione FROM registro_attivita WHERE utente = ? AND pagina = 'Accesso' AND quando > ? ORDER BY quando DESC, id DESC",
+        [nome, (adesso - datetime.timedelta(minutes=MINUTI_BLOCCO)).isoformat(sep=" ")]).fetchall()
+    errati = []
+    for quando, azione in righe:
+        if azione != "password generale errata":
+            break  # un accesso riuscito azzera il conto
+        errati.append(quando)
+    if len(errati) < MAX_TENTATIVI:
+        return None
+    return datetime.datetime.fromisoformat(str(errati[MAX_TENTATIVI - 1])) + datetime.timedelta(minutes=MINUTI_BLOCCO)
+
+
 def annota(conn, utente, pagina, azione, adesso=None):
     """Riga del registro attività (il chiamante fa il commit)."""
     conn.execute("INSERT INTO registro_attivita (quando, utente, pagina, azione) VALUES (?, ?, ?, ?)",
