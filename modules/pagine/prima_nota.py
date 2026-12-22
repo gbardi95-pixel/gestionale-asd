@@ -172,12 +172,15 @@ def moduli_prima_nota():
                     conti_mod = {row["conto"]: int(row["id"]) for _, row in df_pdc.iterrows()}
                     nomi_per_id = {v: k for k, v in conti_mod.items()}
                     elenco_conti = list(conti_mod)
+                    # La ricevuta ritrova il suo incasso da data, numero e causale: cambiandoli lo perderebbe e ne nascerebbe un secondo
+                    di_ricevuta = "ricevuta" in tipi_coll and str(testata["causale"]).startswith("Incasso")
+                    aiuto_ric = "È l'incasso di una ricevuta: si cambia dalla pagina Ricevute." if di_ricevuta else None
                     km = f"pn_mod_{mov_sel}_"
                     with st.form(f"modifica_movimento_{mov_sel}"):
                         m1, m2, m3, m4 = st.columns([1, 1, 2, 1])
-                        data_m = m1.date_input("Data", value=pd.to_datetime(testata["data_registrazione"]).date(), format="DD/MM/YYYY", key=km + "data")
-                        doc_m = m2.text_input("Documento", value=str(testata["numero_documento"] or ""), key=km + "doc")
-                        causale_m = m3.text_input("Causale", value=str(testata["causale"] or ""), key=km + "causale")
+                        data_m = m1.date_input("Data", value=pd.to_datetime(testata["data_registrazione"]).date(), format="DD/MM/YYYY", key=km + "data", disabled=di_ricevuta, help=aiuto_ric)
+                        doc_m = m2.text_input("Documento", value=str(testata["numero_documento"] or ""), key=km + "doc", disabled=di_ricevuta, help=aiuto_ric)
+                        causale_m = m3.text_input("Causale", value=str(testata["causale"] or ""), key=km + "causale", disabled=di_ricevuta, help=aiuto_ric)
                         tipi_att = ["ISTITUZIONALE", "COMMERCIALE_398"]
                         att_m = m4.selectbox("Tipo di attività", tipi_att, format_func=ETICHETTE_ATTIVITA.get, index=tipi_att.index(testata["tipo_attivita"]) if testata["tipo_attivita"] in tipi_att else 0,
                                              key=km + "att")
@@ -288,6 +291,17 @@ def apertura_in_lettura(es_sel, apertura_es):
     if not crediti.empty:
         st.markdown("##### Crediti ancora da incassare all'apertura")
         tabella(crediti, width="stretch", hide_index=True)
+
+
+def registra_righe_estratto(w_conn, scelte, conto_ec):
+    """Scrive in prima nota le righe spuntate dell'estratto conto. scelte: Data, Descrizione, Importo (€), Conto."""
+    id_cassa = get_conto_id(w_conn, conto_ec)
+    for _, r in scelte.iterrows():
+        importo, codice = round(float(r["Importo (€)"]), 2), str(r["Conto"]).split(" - ")[0]
+        id_contro, descr = get_conto_id(w_conn, codice), str(r["Descrizione"])[:150]
+        righe = ([(id_cassa, descr, importo, 0.0), (id_contro, descr, 0.0, importo)] if importo > 0 else
+                 [(id_contro, descr, -importo, 0.0), (id_cassa, descr, 0.0, -importo)])
+        post_journal(w_conn, r["Data"], "Estratto conto", descr, "COMMERCIALE_398" if codice.startswith("50.02") else "ISTITUZIONALE", righe)
 
 
 def pagina_prima_nota():
@@ -788,14 +802,7 @@ def pagina_prima_nota():
                             else:
                                 try:
                                     with db_write() as w_conn:
-                                        id_cassa_ec = get_conto_id(w_conn, conto_ec)
-                                        for _, r in scelte_ec.iterrows():
-                                            imp_ec, cod_ec = round(float(r["Importo (€)"]), 2), str(r["Conto"]).split(" - ")[0]
-                                            id_contro_ec, descr_ec = get_conto_id(w_conn, cod_ec), str(r["Descrizione"])[:150]
-                                            righe_ec = ([(id_cassa_ec, descr_ec, imp_ec, 0.0), (id_contro_ec, descr_ec, 0.0, imp_ec)] if imp_ec > 0 else
-                                                        [(id_contro_ec, descr_ec, -imp_ec, 0.0), (id_cassa_ec, descr_ec, 0.0, -imp_ec)])
-                                            post_journal(w_conn, r["Data"], "Estratto conto", descr_ec,
-                                                         "COMMERCIALE" if cod_ec.startswith("50.02") else "ISTITUZIONALE", righe_ec)
+                                        registra_righe_estratto(w_conn, scelte_ec, conto_ec)
                                     st.session_state["flash"] = f"{len(scelte_ec)} movimenti dell'estratto registrati in prima nota."
                                     st.rerun()
                                 except Exception as ex_reg_ec:
