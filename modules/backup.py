@@ -111,7 +111,7 @@ def _sposta_lunghi(df, pezzi):
     """Sostituisce i testi troppo lunghi con un segnaposto e ne aggiunge i pezzi all'elenco. Il «|» davanti a ogni pezzo evita
     che venga preso per una formula."""
     def sposta(v):
-        if not isinstance(v, str) or len(v) <= LIMITE_CELLA:
+        if not isinstance(v, str) or len(v) < LIMITE_CELLA:  # «<»: davanti a «=» si aggiunge un apostrofo
             return v
         numero = len({p["Testo"] for p in pezzi}) + 1
         pezzi.extend({"Testo": numero, "Pezzo": "|" + v[i:i + PEZZO]} for i in range(0, len(v), PEZZO))
