@@ -200,6 +200,16 @@ def copia_parametri_per_stagione(cursor):
         "ON CONFLICT(esercizio, voce, categoria) DO NOTHING")
 
 
+def _migra(cursor, sql, atteso="duplicate column name"):
+    """Esegue un aggiornamento dello schema che può essere già stato fatto: si ignora solo l'errore che lo dice,
+    ogni altro ferma tutto, così la versione dello schema non viene segnata e al riavvio si riprova."""
+    try:
+        cursor.execute(sql)
+    except Exception as ex:
+        if atteso not in str(ex).lower():
+            raise
+
+
 def init_db(versione_schema=None):
     """Inizializza le tabelle e popola automaticamente il Piano dei Conti se vuoto.
 
@@ -262,24 +272,19 @@ def init_db(versione_schema=None):
     """)
 
     # Migrazione: vecchio nome della colonna del numero di tessera -> numero_tessera (fallisce se già rinominata)
-    try:
-        cursor.execute("ALTER TABLE tesserati_calcio RENAME COLUMN matricola_figc TO numero_tessera;")
-    except Exception:
-        pass  # colonna già rinominata o database nuovo
+    _migra(cursor, "ALTER TABLE tesserati_calcio RENAME COLUMN matricola_figc TO numero_tessera;", "no such column")
 
     # Migrazione: secondo numero di tesseramento (scheda attività, es. dirigente che gioca)
-    try:
-        cursor.execute("ALTER TABLE tesserati_calcio ADD COLUMN numero_scheda_attivita TEXT;")
-    except Exception:
-        pass  # colonna già presente
+    _migra(cursor, "ALTER TABLE tesserati_calcio ADD COLUMN numero_scheda_attivita TEXT;")
 
     # Migrazione: colonna "gioca" (1 = svolge attività sportiva, certificato medico obbligatorio).
     # Se la colonna manca viene aggiunta e lo STAFF già presente viene impostato come "non gioca".
     try:
         cursor.execute("ALTER TABLE tesserati_calcio ADD COLUMN gioca INTEGER NOT NULL DEFAULT 1;")
         cursor.execute("UPDATE tesserati_calcio SET gioca = 0 WHERE categoria = 'STAFF';")
-    except Exception:
-        pass  # colonna già presente
+    except Exception as ex:
+        if "duplicate column name" not in str(ex).lower():
+            raise
 
     # 4. Certificati Medici Agonistici
     cursor.execute("""
@@ -707,16 +712,10 @@ def init_db(versione_schema=None):
 
 
     # Migrazione: socio di un'altra società, qui tesserato solo con la scheda attività
-    try:
-        cursor.execute("ALTER TABLE tesserati_calcio ADD COLUMN socio_altra_societa INTEGER NOT NULL DEFAULT 0;")
-    except Exception:
-        pass  # colonna già presente
+    _migra(cursor, "ALTER TABLE tesserati_calcio ADD COLUMN socio_altra_societa INTEGER NOT NULL DEFAULT 0;")
 
     # Migrazione: ricevuta che incassa un credito degli esercizi precedenti (non è un nuovo ricavo)
-    try:
-        cursor.execute("ALTER TABLE ricevute_istituzionali ADD COLUMN credito_pregresso INTEGER NOT NULL DEFAULT 0;")
-    except Exception:
-        pass  # colonna già presente
+    _migra(cursor, "ALTER TABLE ricevute_istituzionali ADD COLUMN credito_pregresso INTEGER NOT NULL DEFAULT 0;")
 
     # Migrazioni per le distinte: documento d'identità in anagrafica, tipo di tessera (es. A, D, D/A) e maglia abituale
     for alter_sql in (
@@ -766,17 +765,11 @@ def init_db(versione_schema=None):
         # Colore personale dell'interfaccia (vuoto = come l'associazione)
         "ALTER TABLE utenti ADD COLUMN colore TEXT;",
     ):
-        try:
-            cursor.execute(alter_sql)
-        except Exception:
-            pass  # colonna già presente
+        _migra(cursor, alter_sql)
 
     # Stagione di competenza (vuota = quella della data), arretrati di quota alla chiusura della stagione e previsionale di stagione
     for tabella in ("ricevute_istituzionali", "movimenti_prima_nota"):
-        try:
-            cursor.execute(f"ALTER TABLE {tabella} ADD COLUMN stagione_competenza TEXT;")
-        except Exception:
-            pass  # colonna già presente
+        _migra(cursor, f"ALTER TABLE {tabella} ADD COLUMN stagione_competenza TEXT;")
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS arretrati_stagione (
         stagione TEXT NOT NULL,
@@ -817,10 +810,7 @@ def init_db(versione_schema=None):
         "CREATE UNIQUE INDEX IF NOT EXISTS ux_ricevute_numero ON ricevute_istituzionali(numero_ricevuta);",
         "CREATE UNIQUE INDEX IF NOT EXISTS ux_fatture_sponsor_numero ON fatture_sponsor_398(numero_fattura);",
     ):
-        try:
-            cursor.execute(indice_sql)
-        except Exception:
-            pass
+        _migra(cursor, indice_sql, "unique constraint failed")
 
     # PIANO DEI CONTI: aggiunge i conti predefiniti mancanti (anche quelli introdotti dagli aggiornamenti),
     # senza modificare quelli già presenti
