@@ -8,6 +8,12 @@ def _data_it(data):
     return "/".join(reversed(str(data)[:10].split("-")))
 
 
+# L'ultimo certificato medico di ogni persona, uno solo per persona: quello con la scadenza più lontana e,
+# a parità di scadenza, quello registrato dopo. Si usa come tabella: «LEFT JOIN {SQL_ULTIMI_CERTIFICATI} c ON …»
+SQL_ULTIMI_CERTIFICATI = ("(SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY anagrafica_id ORDER BY data_scadenza DESC, id DESC) AS posto "
+                          "FROM certificati_medici) WHERE posto = 1)")
+
+
 def motivo_certificato(scadenza, idoneita, giorno):
     """Perché il certificato non permette di giocare in quel giorno ('' se è in regola). Date AAAA-MM-GG."""
     if not isinstance(scadenza, str) or not scadenza:

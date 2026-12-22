@@ -6,7 +6,7 @@ import datetime
 from collections import Counter
 import pandas as pd
 import streamlit as st
-from modules import distinte, qualifiche, regole_squadra
+from modules import distinte, qualifiche, regole_squadra, squadra
 from modules.pagine.comune import (utente_corrente, ETICHETTE_SQUADRE, db_write, leggi_df, valore_pulito, scheda_attiva,
     area_sportiva, solo_proprie_squadre, situazione_disciplinare, segno_disciplina)
 
@@ -105,17 +105,13 @@ def pagina_distinte():
         df_t_sal = leggi_df("SELECT * FROM distinte_gara WHERE id = ?", [did])
         df_r_sal = leggi_df("SELECT * FROM distinte_gara_righe WHERE distinta_id = ? ORDER BY ordine", [id_base])
         df_pers = leggi_df(
-            """
+            f"""
             SELECT a.id, a.denominazione, a.codice_fiscale, a.tipo_documento, a.numero_documento, t.categoria,
                    t.numero_tessera, t.numero_scheda_attivita, t.tipo_tessera, t.numero_maglia, t.gioca, t.socio_altra_societa, t.carica, t.ruolo_staff,
                    c.data_scadenza, c.stato_idoneita
             FROM tesserati_calcio t
             JOIN anagrafiche a ON a.id = t.anagrafica_id
-            LEFT JOIN (
-                SELECT anagrafica_id, MAX(data_scadenza) AS data_scadenza, stato_idoneita
-                FROM certificati_medici
-                GROUP BY anagrafica_id
-            ) c ON c.anagrafica_id = a.id
+            LEFT JOIN {squadra.SQL_ULTIMI_CERTIFICATI} c ON c.anagrafica_id = a.id
             WHERE t.stato = 'ATTIVO'
             ORDER BY a.denominazione
             """,

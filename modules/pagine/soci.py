@@ -4,7 +4,7 @@ from modules.pagine.comune import tabella
 import datetime
 import pandas as pd
 import streamlit as st
-from modules import esercizio, incarichi, libro_soci, qualifiche, tesseramento, utenti, cap as cap_comuni
+from modules import esercizio, incarichi, libro_soci, qualifiche, squadra, tesseramento, utenti, cap as cap_comuni
 from modules.pagine.comune import (utente_corrente, CATEGORIE_LISTA, ETICHETTE_SQUADRE, nome_squadra, db_write, get_ro_conn, leggi_df,
     excel_da_fogli, valore_pulito, SQL_NON_EROGAZIONE, mese_inizio_esercizio, scegli_qualifica, scheda_attiva, avviso_presidente)
 
@@ -217,7 +217,7 @@ def pagina_soci():
                             "Staff": " AND COALESCE(t.ruolo_staff, '') <> ''"}
         filtro_qual = e3.selectbox("Mostra", list(filtri_qualifica), key="soci_mostra")
         cerca_anag = e2.text_input("Cerca per nome o codice fiscale", key="soci_cerca")
-        query_anag = """
+        query_anag = f"""
             SELECT a.denominazione as Nome,
                    t.categoria as Squadra,
                    t.carica as Carica,
@@ -239,10 +239,7 @@ def pagina_soci():
                    t.quota_stagionale as 'Quota Personalizzata (€)'
             FROM anagrafiche a
             LEFT JOIN tesserati_calcio t ON t.anagrafica_id = a.id
-            LEFT JOIN (
-                SELECT anagrafica_id, MAX(data_scadenza) as data_scadenza
-                FROM certificati_medici GROUP BY anagrafica_id
-            ) c ON c.anagrafica_id = a.id
+            LEFT JOIN {squadra.SQL_ULTIMI_CERTIFICATI} c ON c.anagrafica_id = a.id
             WHERE a.tipo IN ('SOCIO_CALCIATORE', 'ALTRO')
         """
         params = []
@@ -390,7 +387,7 @@ def pagina_soci():
                         "FROM anagrafiche a LEFT JOIN tesserati_calcio t ON t.anagrafica_id = a.id "
                         "WHERE a.tipo IN ('SOCIO_CALCIATORE', 'ALTRO')")
                     df_cert_u = leggi_df(
-                        "SELECT anagrafica_id, MAX(data_scadenza) AS scad FROM certificati_medici GROUP BY anagrafica_id")
+                        f"SELECT anagrafica_id, data_scadenza AS scad FROM {squadra.SQL_ULTIMI_CERTIFICATI}")
 
                     piano, solo_gestionale = tesseramento.calcola_piano(df_export, df_anag_u, df_cert_u)
                     st.write(f"📋 Nel file: **{len(df_export)}** tesserati {comune.ENTE_TESSERAMENTO}.")
@@ -503,7 +500,7 @@ def pagina_soci():
                     "SELECT numero_tessera, numero_scheda_attivita, tipo_tessera, numero_maglia, categoria, carica, ruolo_campo, ruolo_staff, quota_stagionale, stato, gioca, socio_altra_societa, "
                     "data_tesseramento, data_uscita "
                     "FROM tesserati_calcio WHERE anagrafica_id = ?", [selected_anag_id])
-                df_c = leggi_df("SELECT data_rilascio, data_scadenza, medico_certificatore FROM certificati_medici WHERE anagrafica_id = ? ORDER BY data_scadenza DESC", [selected_anag_id])
+                df_c = leggi_df(f"SELECT data_rilascio, data_scadenza, medico_certificatore FROM {squadra.SQL_ULTIMI_CERTIFICATI} WHERE anagrafica_id = ?", [selected_anag_id])
 
                 cur_nome = first_val(df_a, "denominazione")
                 cur_cf = first_val(df_a, "codice_fiscale")
@@ -674,7 +671,7 @@ def pagina_soci():
                                         w_conn.execute(
                                             # Solo il certificato più recente: quelli precedenti restano come storico
                                             "UPDATE certificati_medici SET data_rilascio = ?, data_scadenza = ?, medico_certificatore = ? WHERE id = "
-                                            "(SELECT id FROM certificati_medici WHERE anagrafica_id = ? ORDER BY data_scadenza DESC LIMIT 1)",
+                                            f"(SELECT id FROM {squadra.SQL_ULTIMI_CERTIFICATI} WHERE anagrafica_id = ?)",
                                             [str(e_data_ril or ""), str(e_data_scad), str(e_medico).strip(), int(selected_anag_id)]
                                         )
                                     else:

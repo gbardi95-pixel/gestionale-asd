@@ -456,10 +456,10 @@ def pagina_squadra():
         st.info("Nessuna squadra attiva: attivala in Impostazioni → Squadre.")
         return
     df_gioc = leggi_df(
-        """
+        f"""
         SELECT a.id, a.denominazione, a.telefono, a.email, t.categoria, t.ruolo_campo, c.data_scadenza AS scad, c.stato_idoneita AS idoneita
         FROM tesserati_calcio t JOIN anagrafiche a ON a.id = t.anagrafica_id
-        LEFT JOIN certificati_medici c ON c.id = (SELECT id FROM certificati_medici WHERE anagrafica_id = a.id ORDER BY data_scadenza DESC, id DESC LIMIT 1)
+        LEFT JOIN {squadra.SQL_ULTIMI_CERTIFICATI} c ON c.anagrafica_id = a.id
         WHERE t.stato = 'ATTIVO' AND t.gioca = 1
         ORDER BY a.denominazione
         """)
