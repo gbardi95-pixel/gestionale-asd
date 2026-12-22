@@ -570,9 +570,9 @@ def documenti_della_stagione(etichetta):
 def salva_competenza(w_conn, scelte):
     """Scrive la stagione di competenza di movimenti di prima nota ({id: etichetta o None}) e delle ricevute collegate."""
     for mov_id, etichetta in scelte.items():
-        riga = w_conn.execute("SELECT numero_documento, data_registrazione FROM movimenti_prima_nota WHERE id = ?", [int(mov_id)]).fetchone()
+        riga = w_conn.execute("SELECT numero_documento, data_registrazione, causale FROM movimenti_prima_nota WHERE id = ?", [int(mov_id)]).fetchone()
         w_conn.execute("UPDATE movimenti_prima_nota SET stagione_competenza = ? WHERE id = ?", [etichetta, int(mov_id)])
-        if riga:
+        if riga and str(riga[2]).startswith("Incasso"):  # solo l'incasso della ricevuta, non altri documenti con stesso numero e data
             w_conn.execute("UPDATE ricevute_istituzionali SET stagione_competenza = ? WHERE numero_ricevuta = ? AND data_emissione = ?",
                            [etichetta, riga[0], riga[1]])
 
