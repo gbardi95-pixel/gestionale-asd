@@ -1,11 +1,9 @@
 """Pagina «Ricevute e quote»."""
-from modules.pagine import comune
 from modules.pagine.comune import tabella
 import pandas as pd
 import streamlit as st
 from modules import qualifiche, quote, solleciti
-from modules.pagine.comune import (dove_si_cambia, pagine_menu, db_write, get_ro_conn, leggi_df, prossimo_numero, post_journal, riscrivi_movimento,
-    leggi_impostazione, salva_impostazioni, CAUSALE_EROGAZIONE, CAMPI_SOCIETA, dati_societa, righe_incasso, emetti_ricevuta,
+from modules.pagine.comune import (dove_si_cambia, pagine_menu, db_write, get_ro_conn, leggi_df, prossimo_numero, post_journal, riscrivi_movimento, CAUSALE_EROGAZIONE, CAMPI_SOCIETA, dati_societa, righe_incasso, emetti_ricevuta,
     salva_pdf_ricevuta, dividi_incasso, esercizio_corrente, parametri_esercizio, dati_quote, crediti_residui, azioni_ricevute, PAGAMENTI,
     stagione_sportiva, stagioni_vicine)
 

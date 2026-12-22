@@ -402,9 +402,13 @@ def pdf_ricevuta(ricevuta_id, societa_tuple):
         "causale": testo(r["causale"]), "importo": float(r["importo"]), "pagamento": testo(r["modalita_pagamento"]) or "da completare",
         "bollo": float(r["marca_da_bollo"] or 0)})
 
+def conto_pagamento(modo):
+    """Codice del conto su cui passa un pagamento; tutto ciò che non è banca o PayPal è contanti."""
+    return {"BONIFICO": "10.01.001", "POS": "10.01.001", "PAYPAL": "10.01.003"}.get(modo, "10.01.002")
+
 def righe_incasso(w_conn, tipo_causale, importo, pagamento, pregresso):
     """Righe di prima nota di una ricevuta: entra in cassa/banca, esce un ricavo (o un credito verso il socio)."""
-    cod_cassa = {"BONIFICO": "10.01.001", "POS": "10.01.001", "PAYPAL": "10.01.003"}.get(pagamento, "10.01.002")
+    cod_cassa = conto_pagamento(pagamento)
     cod_ricavo = "50.01.003" if tipo_causale == CAUSALE_EROGAZIONE else (quote.CONTO_RICAVO_QUOTE if "Annua" in tipo_causale else "50.01.002")
     if pregresso:
         cod_ricavo = esercizio.CONTO_CREDITI_SOCI  # si incassa un credito, non un nuovo ricavo

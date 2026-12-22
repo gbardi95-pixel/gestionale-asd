@@ -1,5 +1,4 @@
 """Vista «Stagione» di Preventivo e consuntivo: previsionale per competenza, confronto e competenza dei movimenti."""
-import datetime
 import pandas as pd
 import streamlit as st
 from modules import preventivo, solleciti, stagione

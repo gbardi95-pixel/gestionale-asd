@@ -1,7 +1,7 @@
 """Pagina «Sponsor e pubblicità»."""
 import streamlit as st
 from modules import esercizio, solleciti
-from modules.pagine.comune import (tabella, db_write, get_ro_conn, leggi_df, get_conto_id, prossimo_numero, controlla_numero_documento,
+from modules.pagine.comune import (conto_pagamento, tabella, db_write, get_ro_conn, leggi_df, get_conto_id, prossimo_numero, controlla_numero_documento,
     post_journal, esercizio_corrente, crediti_residui, registra_fattura_sponsor, importa_fatture_elettroniche)
 
 # ---------------------------------------------------------
@@ -101,7 +101,7 @@ def pagina_sponsor():
                     st.stop()
                 try:
                     with db_write() as w_conn:
-                        acc_fin = get_conto_id(w_conn, {"BONIFICO": "10.01.001", "POS": "10.01.001", "PAYPAL": "10.01.003"}.get(modo_inc, "10.01.002"))
+                        acc_fin = get_conto_id(w_conn, conto_pagamento(modo_inc))
                         acc_cred = get_conto_id(w_conn, esercizio.CONTO_CREDITI_SPONSOR)
                         mov_id = post_journal(w_conn, data_inc, rif_inc or "Incasso sponsor", f"Incasso da sponsor {spon_inc}", "COMMERCIALE_398",
                                               [(acc_fin, f"Incasso {spon_inc}", float(importo_inc), 0.0),

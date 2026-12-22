@@ -6,7 +6,7 @@ import datetime
 from collections import Counter
 import pandas as pd
 import streamlit as st
-from modules import distinte, qualifiche, regole_squadra, utenti
+from modules import distinte, qualifiche, regole_squadra
 from modules.pagine.comune import (utente_corrente, ETICHETTE_SQUADRE, db_write, leggi_df, valore_pulito, scheda_attiva,
     area_sportiva, solo_proprie_squadre, situazione_disciplinare, segno_disciplina)
 

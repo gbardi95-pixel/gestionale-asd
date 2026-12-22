@@ -1,6 +1,6 @@
 """Pagina «Prima nota e rendiconto»."""
 from modules.pagine import comune
-from modules.pagine.comune import tabella
+from modules.pagine.comune import conto_pagamento, tabella
 import datetime
 import pandas as pd
 import streamlit as st
@@ -706,7 +706,7 @@ def pagina_prima_nota():
                         if not righe_ok:
                             st.error("Inserisci almeno un codice tributo con il suo importo.")
                         else:
-                            conto_pag_f24 = {"BONIFICO": "10.01.001", "PAYPAL": "10.01.003"}.get(pag_f24, "10.01.002")
+                            conto_pag_f24 = conto_pagamento(pag_f24)
                             scrittura_f24 = f24.righe_scrittura(righe_ok, conto_pag_f24, detr_f24)
                             totale_f24 = round(sum(r[2] for r in righe_ok), 2)
                             try:

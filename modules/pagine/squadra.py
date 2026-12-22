@@ -6,8 +6,8 @@ import difflib
 import urllib.parse
 import pandas as pd
 import streamlit as st
-from modules import calendario, disciplina, qualifiche, quote, regole_squadra, solleciti, sportbit, squadra, utenti
-from modules.pagine.comune import (dove_si_cambia, utente_corrente, CATEGORIE_LISTA, nome_squadra, db_write, leggi_df, valore_pulito, leggi_impostazione,
+from modules import calendario, disciplina, qualifiche, quote, regole_squadra, solleciti, sportbit, squadra
+from modules.pagine.comune import (dove_si_cambia, utente_corrente, nome_squadra, db_write, leggi_df, valore_pulito, leggi_impostazione,
     salva_impostazioni, puo_salvare, area_sportiva, solo_proprie_squadre, stagione_sportiva, scheda_attiva, registra_spesa, situazione_disciplinare, segno_disciplina)
 
 def importa_da_sportbit(ev_id, ev, nomi_sq):
