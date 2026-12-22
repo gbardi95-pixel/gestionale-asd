@@ -51,7 +51,9 @@ def numero_in_lettere(n):
         testa = "mille"
     else:
         testa = _sotto_mille(migliaia).replace("é", "e") + "mila"  # ventitremila
-    return testa + _sotto_mille(resto)
+    testo = testa + _sotto_mille(resto)
+    # «tre» in fondo a un numero composto vuole l'accento: centotré, milletré
+    return testo[:-1] + "é" if testo.endswith("tre") and testo != "tre" else testo
 
 
 def importo_in_lettere(importo):
