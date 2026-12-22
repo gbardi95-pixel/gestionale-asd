@@ -2,9 +2,11 @@
 import warnings
 warnings.filterwarnings("ignore")
 from base_test import prepara, nuovo, db
-from modules import esercizio
+
 
 f = prepara("t_ap_blocco")
+nuovo(f, "pagina_dashboard")  # crea il database e rende importabili i moduli
+from modules import esercizio
 
 def apri():
     at = nuovo(f, "pagina_prima_nota")
