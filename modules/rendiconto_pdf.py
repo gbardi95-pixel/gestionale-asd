@@ -1,6 +1,7 @@
 """Rendiconto annuale in PDF da presentare all'assemblea dei soci: conto economico, liquidità e situazione patrimoniale."""
 import datetime
 import io
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
@@ -100,7 +101,7 @@ def genera(societa, etichetta, inizio, fine, df_conti, attuale, precedente, etic
     larghezza = A4[0] - 3.6 * cm
     storia = []
 
-    storia.append(Paragraph(societa or "Rendiconto dell'associazione", stili["titolo"]))
+    storia.append(Paragraph(escape(societa or "Rendiconto dell'associazione"), stili["titolo"]))
     storia.append(Paragraph(f"Rendiconto economico-finanziario dell'esercizio {etichetta}", stili["sottotitolo"]))
     storia.append(Paragraph(f"dal {_data_it(inizio)} al {_data_it(fine)}", stili["sottotitolo"]))
     storia.append(Spacer(1, 10))
