@@ -15,4 +15,5 @@ for pagina, sez in (("pagina_prima_nota", "movimenti"), ("pagina_prima_nota", "m
     if sez:
         at.session_state["pn_sezione"] = sez
     at.run()
-    print(pagina, sez or "", "ERRORE " + at.exception[0].message[:200] if at.exception else "ok")
+    assert not at.exception, (pagina, sez, at.exception[0].message[:200])
+    print(pagina, sez or "", "ok")

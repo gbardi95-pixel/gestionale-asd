@@ -5,6 +5,7 @@ dell'associazione, dati e codice fiscale di chi pratica lo sport, dati e codice 
 modalità di pagamento (la detrazione richiede un pagamento tracciabile). I requisiti vanno confermati con il commercialista.
 """
 import io
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -33,7 +34,7 @@ def _sotto_mille(n):
         if unita in (1, 8):
             parte = parte[:-1]  # ventuno, ventotto
         parte += "tré" if unita == 3 else _UNITA[unita]  # ventitré, trentatré
-    if centinaia and resto // 10 == 8:
+    if centinaia and (resto == 8 or resto // 10 == 8):
         testo = testo[:-1] if testo.endswith("o") else testo  # centottanta
     return testo + parte
 
@@ -49,8 +50,10 @@ def numero_in_lettere(n):
     elif migliaia == 1:
         testa = "mille"
     else:
-        testa = _sotto_mille(migliaia) + "mila"
-    return testa + _sotto_mille(resto)
+        testa = _sotto_mille(migliaia).replace("é", "e") + "mila"  # ventitremila
+    testo = testa + _sotto_mille(resto)
+    # «tre» in fondo a un numero composto vuole l'accento: centotré, milletré
+    return testo[:-1] + "é" if testo.endswith("tre") and testo != "tre" else testo
 
 
 def importo_in_lettere(importo):
@@ -86,11 +89,11 @@ def genera(societa, ricevuta):
     if societa.get("partita_iva"):
         identificativi.append(f"P.IVA {societa['partita_iva']}")
     intestazione.append(" – ".join(identificativi) or "Codice fiscale: da completare")
-    storia.append(Paragraph(f"<b>{intestazione[0]}</b>", ParagraphStyle("soc", parent=normale, fontSize=12, leading=15)))
+    storia.append(Paragraph(f"<b>{escape(intestazione[0])}</b>", ParagraphStyle("soc", parent=normale, fontSize=12, leading=15)))
     for riga in intestazione[1:]:
-        storia.append(Paragraph(riga, normale))
+        storia.append(Paragraph(escape(riga), normale))
     storia.append(Spacer(1, 18))
-    storia.append(Paragraph(f"RICEVUTA N. {ricevuta['numero']} del {ricevuta['data']}", titolo))
+    storia.append(Paragraph(escape(f"RICEVUTA N. {ricevuta['numero']} del {ricevuta['data']}"), titolo))
     storia.append(Spacer(1, 10))
 
     versante = ricevuta.get("versante") or ricevuta["praticante"]
@@ -108,7 +111,7 @@ def genera(societa, ricevuta):
         ["Importo", f"{euro(ricevuta['importo'])}  (euro {importo_in_lettere(ricevuta['importo'])})"],
         ["Pagamento", ricevuta["pagamento"].capitalize()],
     ]
-    t = Table([[Paragraph(f"<b>{a}</b>", normale), Paragraph(str(b).replace("\n", "<br/>"), normale)] for a, b in righe],
+    t = Table([[Paragraph(f"<b>{a}</b>", normale), Paragraph(escape(str(b)).replace("\n", "<br/>"), normale)] for a, b in righe],
               colWidths=[4.5 * cm, larghezza - 4.5 * cm])
     t.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "TOP"),

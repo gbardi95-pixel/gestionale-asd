@@ -4,7 +4,7 @@ from modules.pagine.comune import tabella
 import datetime
 import pandas as pd
 import streamlit as st
-from modules import f24, qualifiche, quote, scadenze, solleciti, utenti
+from modules import f24, qualifiche, quote, scadenze, solleciti, squadra, utenti
 from modules.pagine.comune import (dove_si_cambia, utente_corrente, pagine_menu, CATEGORIE_LISTA, nome_squadra, leggi_df, valore_pulito,
     leggi_impostazione, SQL_NON_EROGAZIONE, esercizio_corrente, stagione_sportiva, saldi_conti_prima_del,
     parametri_esercizio, dati_quote, situazione_disciplinare)
@@ -57,7 +57,7 @@ def dashboard_allenatore():
     gioc = leggi_df(
         "SELECT a.id, a.denominazione AS nome, c.data_scadenza AS scad, c.stato_idoneita AS idoneita FROM tesserati_calcio t "
         "JOIN anagrafiche a ON a.id = t.anagrafica_id "
-        "LEFT JOIN certificati_medici c ON c.id = (SELECT id FROM certificati_medici WHERE anagrafica_id = a.id ORDER BY data_scadenza DESC, id DESC LIMIT 1) "
+        f"LEFT JOIN {squadra.SQL_ULTIMI_CERTIFICATI} c ON c.anagrafica_id = a.id "
         "WHERE t.stato = 'ATTIVO' AND t.gioca = 1 AND t.categoria IN (?, 'STAFF') ORDER BY a.denominazione", [cat])
     nomi = {int(r.id): r.nome for r in gioc.itertuples()}
     prossima = leggi_df("SELECT data, ora, avversario, squadra_casa, squadra_ospite FROM eventi_squadra WHERE tipo = 'PARTITA' AND categoria = ? AND data >= ? "
@@ -143,16 +143,12 @@ def pagina_dashboard():
 
     # Solo chi gioca (tesserato attivo) ha l'obbligo del certificato: mancante, scaduto o in scadenza entro 30 giorni
     df_cert_alert = leggi_df(
-        """
+        f"""
         SELECT a.denominazione as 'Tesserato', t.categoria as Categoria, t.carica, t.ruolo_campo, t.ruolo_staff,
                c.tipo as Tipo, c.data_scadenza as 'Scadenza', c.stato_idoneita as Idoneità, a.telefono, a.email
         FROM tesserati_calcio t
         JOIN anagrafiche a ON t.anagrafica_id = a.id
-        LEFT JOIN (
-            SELECT anagrafica_id, MAX(data_scadenza) as data_scadenza, tipo, stato_idoneita
-            FROM certificati_medici
-            GROUP BY anagrafica_id
-        ) c ON c.anagrafica_id = a.id
+        LEFT JOIN {squadra.SQL_ULTIMI_CERTIFICATI} c ON c.anagrafica_id = a.id
         WHERE t.gioca = 1 AND t.stato = 'ATTIVO'
           AND (c.data_scadenza IS NULL OR c.data_scadenza <= ?)
         ORDER BY c.data_scadenza IS NOT NULL, c.data_scadenza ASC, a.denominazione
