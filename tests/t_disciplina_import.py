@@ -86,4 +86,17 @@ for data_cu, blocco, atteso in (("13/01/2027", SOMMA, True), ("18/11/2026", SOMM
     avvisi = [w.value for w in at.warning if "dopo il 1° gennaio" in w.value]
     assert bool(avvisi) == atteso, (data_cu, blocco[1], [w.value for w in at.warning])
     assert not atteso or "VERDI PAOLO" in avvisi[0], avvisi
+# comunicato con numero e data solo nell'immagine di copertina: si scrivono a mano
+import datetime
+scrivi_pdf(TESTA + ["PROVVEDIMENTI DISCIPLINARI – GIRONE 1", "«  DIFFIDATI  »", "ASD ROSSA VERDI PAOLO"])
+at = nuovo(f, "pagina_squadra")
+vai(at, "squadra_scheda", "Disciplina")
+campo(at.selectbox, "Il nome della tua società").set_value("ASD ROSSA").run()
+assert not [x for x in at.selectbox if x.key and x.key.startswith("disc_ab_")], "senza numero e data non si registra"
+campo(at.number_input, "Numero del comunicato").set_value(15).run()
+campo(at.date_input, "Data del comunicato").set_value(datetime.date(2026, 12, 23)).run()
+assert not at.exception, at.exception
+bottone(at, "💾 Registra nel programma").click().run()
+assert not at.exception, at.exception
+assert c.execute("SELECT COUNT(*) FROM comunicati_disciplina WHERE numero = 15 AND data = '2026-12-23'").fetchone()[0] == 1
 print("TUTTO OK")

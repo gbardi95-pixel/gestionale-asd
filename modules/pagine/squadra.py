@@ -4,6 +4,7 @@ from modules.pagine.comune import tabella
 import datetime
 import difflib
 import urllib.parse
+import zlib
 import pandas as pd
 import streamlit as st
 from modules import calendario, disciplina, qualifiche, quote, regole_squadra, solleciti, sportbit, squadra
@@ -178,8 +179,15 @@ def scheda_disciplina(con_contabilita):
             dati = disciplina.leggi_comunicato(testo, nostra, intestazioni_cu)
             for av in dati["avvisi"]:
                 st.warning(av)
-            if dati["numero"] is None:
-                return
+            if dati["numero"] is None:  # es. numero e data solo nell'immagine di copertina: si scrivono a mano
+                chiave = zlib.crc32(testo.encode())  # un altro comunicato riparte con i campi vuoti
+                c_num, c_data = st.columns(2)
+                numero_cu = c_num.number_input("Numero del comunicato", min_value=1, step=1, value=None, key=f"disc_num_{chiave}")
+                data_cu = c_data.date_input("Data del comunicato", value=None, format="DD/MM/YYYY", key=f"disc_data_{chiave}")
+                if numero_cu is None or data_cu is None:
+                    st.info("Scrivi numero e data come sono sul comunicato per continuare.")
+                    return
+                dati.update(numero=int(numero_cu), data=data_cu.isoformat())
             gia = leggi_df("SELECT id FROM comunicati_disciplina WHERE numero = ? AND data = ?", [dati["numero"], dati["data"]])
             st.markdown(f"**Comunicato n. {dati['numero']} del {pd.to_datetime(dati['data']).strftime('%d/%m/%Y')}**")
             somme = [p["nome"] for p in dati["provvedimenti"] if p["tipo"] == "SQUALIFICA_SOMMA"]
